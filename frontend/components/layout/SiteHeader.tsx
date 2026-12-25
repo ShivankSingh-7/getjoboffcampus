@@ -7,6 +7,7 @@ import {
   Bookmark,
   Briefcase,
   ChevronDown,
+  LayoutDashboard,
   LogOut,
   Menu,
   Search,
@@ -79,6 +80,9 @@ export function SiteHeader({ settings }: { settings: PublicSettingsDTO }) {
 
   const isActive = (prefix: string) =>
     prefix === '/' ? pathname === '/' : pathname.startsWith(prefix);
+
+  const canAccessDashboard =
+    !loading && Boolean(user && (user.role === 'OWNER' || user.role === 'ADMIN'));
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
@@ -250,6 +254,17 @@ export function SiteHeader({ settings }: { settings: PublicSettingsDTO }) {
               </button>
               {openMenu === 'account' && (
                 <div className="absolute right-0 top-full mt-1.5 w-52 rounded-[12px] border border-border bg-surface p-2 shadow-lg">
+                  {canAccessDashboard && (
+                    <>
+                      <Link
+                        href="/admin"
+                        className="flex items-center gap-2 rounded-[8px] px-3 py-2 text-sm font-semibold text-primary hover:bg-primary-soft"
+                      >
+                        <LayoutDashboard className="h-4 w-4 shrink-0" /> Back to Dashboard
+                      </Link>
+                      <div className="my-1 border-t border-border" />
+                    </>
+                  )}
                   <Link
                     href="/account"
                     className="flex items-center gap-2 rounded-[8px] px-3 py-2 text-sm text-navy hover:bg-slate-50"
@@ -421,6 +436,17 @@ export function SiteHeader({ settings }: { settings: PublicSettingsDTO }) {
               <div className="border-t border-border pt-4">
                 {user ? (
                   <div className="space-y-1">
+                    {canAccessDashboard && (
+                      <>
+                        <Link
+                          href="/admin"
+                          className="flex items-center gap-2 rounded-[8px] bg-primary-soft px-3 py-2.5 text-sm font-semibold text-primary hover:bg-primary-soft/80"
+                        >
+                          <LayoutDashboard className="h-4 w-4 shrink-0" /> Back to Dashboard
+                        </Link>
+                        <div className="my-1.5 border-t border-border" />
+                      </>
+                    )}
                     <Link
                       href="/account/saved"
                       className="block rounded-[8px] px-3 py-2.5 text-sm font-medium text-navy hover:bg-slate-100"
