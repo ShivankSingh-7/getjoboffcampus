@@ -33,6 +33,7 @@ export class LocalDemoStorageService implements StorageService {
       bytes: input.buffer.length,
       secureUrl: `/api/v1/assets/demo/${encodeURIComponent(storageKey)}`,
       visibility: input.visibility,
+      deliveryType: input.visibility === 'private' ? 'authenticated' : 'upload',
     };
   }
 

@@ -12,7 +12,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import type { EditorialState, JobLifecycleStatus, PaginationMeta } from '@/lib/types';
-import { getCompanyInitials } from '@/lib/format';
+import { getCompanyInitials, optimizeCloudinaryImageUrl } from '@/lib/format';
 
 export function cn(...classes: Array<string | undefined | null | false>): string {
   return classes.filter(Boolean).join(' ');
@@ -260,12 +260,16 @@ export function CompanyAvatar({
         : 'h-11 w-11 text-sm rounded-[10px]';
 
   if (logoUrl) {
+    const px = size === 'lg' ? 112 : size === 'sm' ? 72 : 88;
     return (
       <img
-        src={logoUrl}
+        src={optimizeCloudinaryImageUrl(logoUrl, px)}
         alt={`${name} logo`}
+        width={size === 'lg' ? 56 : size === 'sm' ? 36 : 44}
+        height={size === 'lg' ? 56 : size === 'sm' ? 36 : 44}
         className={cn(dims, 'shrink-0 border border-border bg-white object-contain p-1')}
         loading="lazy"
+        decoding="async"
       />
     );
   }

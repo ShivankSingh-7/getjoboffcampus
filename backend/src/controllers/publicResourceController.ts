@@ -172,11 +172,24 @@ export const downloadResourcePdf = asyncHandler(async (req: Request, res: Respon
   }
 
   const storage = getStorageService();
+  // Ground-truth deliveryType: Cloudinary's returned secureUrl always reflects whether the file
+  // lives under /authenticated/ or /upload/, protecting legacy records created before deliveryType existed.
+  const deliveryType: 'upload' | 'authenticated' = asset.secureUrl?.includes('/authenticated/')
+    ? 'authenticated'
+    : asset.secureUrl?.includes('/upload/')
+      ? 'upload'
+      : asset.deliveryType === 'authenticated' || asset.deliveryType === 'upload'
+        ? asset.deliveryType
+        : asset.visibility === 'private'
+          ? 'authenticated'
+          : 'upload';
+
   const deliveryUrl = storage.getDeliveryUrl({
     providerPublicId: asset.providerPublicId,
     resourceType: asset.resourceType,
     format: asset.format,
     visibility: asset.visibility,
+    deliveryType,
     download: !isPreview,
     fileName: resource.pdfFileName || `${resource.slug}.pdf`,
   });

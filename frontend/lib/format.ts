@@ -93,3 +93,14 @@ export function formatDeadlineLabel(
   if (daysUntilDeadline === 1) return `${formatted} (Tomorrow)`;
   return formatted;
 }
+
+/**
+ * Adds Cloudinary delivery optimizations (f_auto, q_auto, c_limit, w_N)
+ * to standard res.cloudinary.com image upload URLs. Leaves all other URLs untouched.
+ */
+export function optimizeCloudinaryImageUrl(url: string | undefined | null, width = 800): string {
+  if (!url) return '';
+  if (!url.includes('res.cloudinary.com/') || !url.includes('/image/upload/')) return url;
+  if (url.includes('/f_auto') || url.includes('/q_auto')) return url;
+  return url.replace('/image/upload/', `/image/upload/f_auto,q_auto,c_limit,w_${width}/`);
+}

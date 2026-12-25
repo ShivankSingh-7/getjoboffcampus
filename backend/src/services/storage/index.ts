@@ -20,4 +20,5 @@ export function getStorageService(): StorageService {
 }
 
 export * from './StorageService.js';
+export { CloudinaryStorageService } from './CloudinaryStorageService.js';
 export { LocalDemoStorageService } from './LocalDemoStorageService.js';

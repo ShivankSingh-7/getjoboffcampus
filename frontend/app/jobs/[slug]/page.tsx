@@ -19,7 +19,13 @@ import {
 import { serverApiGet } from '@/lib/serverApi';
 import type { JobCardDTO, JobDetailDTO, ResourceCardDTO } from '@/lib/types';
 import { DEFAULT_SITE_URL, getEmploymentTypeLabel, getJobCategoryLabel, getWorkModeLabel } from '@/lib/constants';
-import { formatCompensation, formatDateIST, formatDeadlineLabel, formatExperience } from '@/lib/format';
+import {
+  formatCompensation,
+  formatDateIST,
+  formatDeadlineLabel,
+  formatExperience,
+  optimizeCloudinaryImageUrl,
+} from '@/lib/format';
 import { Breadcrumbs } from '@/components/layout/Breadcrumbs';
 import { CompanyAvatar, StatusPill } from '@/components/ui/primitives';
 import { JobApplySection } from '@/components/jobs/JobApplySection';
@@ -326,9 +332,10 @@ export default async function JobDetailPage({
           {job.featuredImage?.url && (
             <figure className="overflow-hidden rounded-[12px] border border-border bg-surface">
               <img
-                src={job.featuredImage.url}
+                src={optimizeCloudinaryImageUrl(job.featuredImage.url, 1200)}
                 alt={job.featuredImage.altText}
-                className="w-full h-auto max-h-[420px] object-cover"
+                decoding="async"
+                className="w-full h-auto max-h-[420px] object-cover aspect-[16/9]"
               />
               {job.featuredImage.caption && (
                 <figcaption className="px-4 py-2 text-xs text-muted border-t border-border">
@@ -426,10 +433,11 @@ export default async function JobDetailPage({
                     className="overflow-hidden rounded-[10px] border border-border bg-canvas"
                   >
                     <img
-                      src={img.url}
+                      src={optimizeCloudinaryImageUrl(img.url, 800)}
                       alt={img.altText}
                       loading="lazy"
-                      className="w-full h-auto object-cover"
+                      decoding="async"
+                      className="w-full h-auto object-cover aspect-[4/3]"
                     />
                     {img.caption && (
                       <figcaption className="px-3 py-2 text-xs text-muted border-t border-border">

@@ -54,12 +54,19 @@ export function LazyPdfPreview({
             loading="lazy"
             className="h-[520px] w-full"
           />
-          <div className="border-t border-border bg-canvas px-3 py-2 text-xs text-muted">
-            Preview not rendering on your mobile browser?{' '}
-            <a href={downloadHref} className="font-semibold text-accent underline">
-              Download the PDF directly
+          <div className="border-t border-border bg-canvas px-3 py-2 text-xs text-muted flex flex-wrap gap-x-3 gap-y-1">
+            <span>Preview not rendering on your mobile browser?</span>
+            <a
+              href={previewHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-semibold text-primary underline"
+            >
+              Open PDF in new tab
             </a>
-            .
+            <a href={downloadHref} className="font-semibold text-accent underline">
+              Download directly
+            </a>
           </div>
         </div>
       )}

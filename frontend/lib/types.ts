@@ -182,6 +182,9 @@ export interface ResourceDetailDTO extends ResourceCardDTO {
   editorialState?: EditorialState;
   scheduledAt?: string | null;
   pdfAssetId?: string | null;
+  pdfUrl?: string | null;
+  pdfPublicId?: string | null;
+  pdfResourceType?: 'raw' | 'image' | null;
   thumbnailAssetId?: string | null;
   relatedResourceIds?: string[];
   stats?: { views: number; downloads: number; saveCount: number };

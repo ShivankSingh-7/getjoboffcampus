@@ -548,6 +548,27 @@ export const scheduleJob = asyncHandler(async (req: Request, res: Response) => {
   sendSuccess(res, serializeJobDetail(job, new Date(), true));
 });
 
+export const cancelScheduleJob = asyncHandler(async (req: Request, res: Response) => {
+  const job = await Job.findById(req.params.id);
+  if (!job) throw new NotFoundError('Job not found.');
+
+  job.editorialState = 'DRAFT';
+  job.scheduledAt = null;
+  job.version += 1;
+  job.updatedBy = req.user!.id as never;
+  await job.save();
+
+  await recordAuditLog({
+    req,
+    action: 'JOB_CANCEL_SCHEDULE',
+    entityType: 'job',
+    entityId: String(job._id),
+    summary: `Cancelled schedule for job "${job.title}" (reverted to DRAFT)`,
+  });
+
+  sendSuccess(res, serializeJobDetail(job, new Date(), true));
+});
+
 export const expireJob = asyncHandler(async (req: Request, res: Response) => {
   const job = await Job.findById(req.params.id);
   if (!job) throw new NotFoundError('Job not found.');

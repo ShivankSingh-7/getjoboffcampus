@@ -6,6 +6,7 @@ import {
   updateCompany,
 } from '../controllers/adminCompanyController.js';
 import {
+  cancelScheduleJob,
   checkJobDuplicates,
   createJob,
   deleteJob,
@@ -20,6 +21,7 @@ import {
   withdrawJob,
 } from '../controllers/adminJobController.js';
 import {
+  cancelScheduleResource,
   createResource,
   deleteResource,
   getAdminResource,
@@ -30,7 +32,13 @@ import {
   unpublishResource,
   updateResource,
 } from '../controllers/adminResourceController.js';
-import { deleteAsset, listAssets, uploadAsset } from '../controllers/adminAssetController.js';
+import {
+  confirmDirectUpload,
+  deleteAsset,
+  listAssets,
+  signDirectUpload,
+  uploadAsset,
+} from '../controllers/adminAssetController.js';
 import {
   getAdminSettings,
   getAdsConfig,
@@ -99,6 +107,7 @@ adminRouter.post('/jobs', requirePermission('jobs.manage'), validateBody(jobDraf
 adminRouter.put('/jobs/:id', requirePermission('jobs.manage'), validateBody(jobDraftSchema), updateJob);
 adminRouter.post('/jobs/:id/publish', requirePermission('jobs.manage'), publishJob);
 adminRouter.post('/jobs/:id/schedule', requirePermission('jobs.manage'), scheduleJob);
+adminRouter.post('/jobs/:id/cancel-schedule', requirePermission('jobs.manage'), cancelScheduleJob);
 adminRouter.post('/jobs/:id/expire', requirePermission('jobs.manage'), expireJob);
 adminRouter.post('/jobs/:id/reopen', requirePermission('jobs.manage'), reopenJob);
 adminRouter.post('/jobs/:id/withdraw', requirePermission('jobs.manage'), withdrawJob);
@@ -113,10 +122,13 @@ adminRouter.post('/resources/:id/publish', requirePermission('resources.manage')
 adminRouter.post('/resources/:id/unpublish', requirePermission('resources.manage'), unpublishResource);
 adminRouter.post('/resources/:id/restore', requirePermission('resources.manage'), restoreResource);
 adminRouter.post('/resources/:id/schedule', requirePermission('resources.manage'), scheduleResource);
+adminRouter.post('/resources/:id/cancel-schedule', requirePermission('resources.manage'), cancelScheduleResource);
 adminRouter.delete('/resources/:id', requirePermission('resources.delete'), deleteResource);
 
-// Media assets
+// Media assets (signed direct-to-Cloudinary upload bypasses Vercel 4.5 MB limit for 10 MB PDFs)
 adminRouter.get('/assets', requirePermission('media.manage'), listAssets);
+adminRouter.post('/assets/sign-upload', requirePermission('media.manage'), uploadLimiter, signDirectUpload);
+adminRouter.post('/assets/confirm-upload', requirePermission('media.manage'), uploadLimiter, confirmDirectUpload);
 adminRouter.post('/assets/upload', requirePermission('media.manage'), uploadLimiter, memoryUpload.single('file'), uploadAsset);
 adminRouter.delete('/assets/:id', requirePermission('media.manage'), deleteAsset);
 

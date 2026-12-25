@@ -233,6 +233,7 @@ jobSchema.index({ editorialState: 1, scheduledAt: 1 });
 jobSchema.index({ skills: 1 });
 jobSchema.index({ batchYears: 1 });
 jobSchema.index({ companyId: 1, normalizedTitle: 1 });
+jobSchema.index({ createdBy: 1, createdAt: -1 });
 jobSchema.index(
   { title: 'text', companyNameSnapshot: 'text', skills: 'text', category: 'text' },
   { weights: { title: 10, companyNameSnapshot: 8, skills: 6, category: 3 } }

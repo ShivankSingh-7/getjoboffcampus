@@ -101,10 +101,16 @@ export async function apiFetch<T>(
 
   const json = await res.json().catch(() => null);
   if (!res.ok) {
+    const fallbackMessage =
+      res.status === 413
+        ? 'File or request is too large (HTTP 413).'
+        : res.status === 504
+          ? 'Server timed out (HTTP 504). Please try again.'
+          : `Request failed (HTTP ${res.status}). Please try again.`;
     return {
       ok: false,
       status: res.status,
-      error: json?.error ?? { code: 'REQUEST_FAILED', message: 'Request failed. Please try again.' },
+      error: json?.error ?? { code: 'REQUEST_FAILED', message: fallbackMessage },
     };
   }
 

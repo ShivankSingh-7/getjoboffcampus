@@ -3,9 +3,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { FileText, ShieldAlert, Trash2, Upload } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { uploadAssetWithProgress, type UploadFolder } from '@/lib/upload';
 import { useAuth } from '@/components/providers/AuthProvider';
 import { hasAdminPermission } from '@/lib/permissions';
-import { formatBytes, formatDateIST } from '@/lib/format';
+import { formatBytes, formatDateIST, optimizeCloudinaryImageUrl } from '@/lib/format';
 import { useToast } from '@/components/providers/ToastProvider';
 
 interface AssetRow {
@@ -26,8 +27,10 @@ export default function AdminMediaPage() {
   const { showToast } = useToast();
   const [assets, setAssets] = useState<AssetRow[]>([]);
   const [folder, setFolder] = useState('all');
-  const [uploadFolder, setUploadFolder] = useState('job-images');
+  const [uploadFolder, setUploadFolder] = useState<UploadFolder>('job-images');
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [uploadError, setUploadError] = useState('');
   const [loading, setLoading] = useState(true);
 
   const loadAssets = useCallback(async () => {
@@ -52,16 +55,21 @@ export default function AdminMediaPage() {
 
   const handleUpload = async (file: File) => {
     setUploading(true);
-    const fd = new FormData();
-    fd.append('file', file);
-    fd.append('folder', uploadFolder);
-    fd.append('visibility', file.type === 'application/pdf' ? 'private' : 'public');
-    const res = await apiFetch('/admin/assets/upload', { method: 'POST', body: fd });
+    setUploadProgress(0);
+    setUploadError('');
+    const result = await uploadAssetWithProgress({
+      file,
+      folder: uploadFolder,
+      visibility: 'public',
+      onProgress: setUploadProgress,
+    });
     setUploading(false);
-    if (!res.ok) {
-      showToast(res.error?.message || 'Upload failed.', 'error');
+    if (!result.ok) {
+      setUploadError(result.error);
+      showToast(result.error, 'error');
       return;
     }
+    setUploadProgress(0);
     showToast('File uploaded.', 'success');
     void loadAssets();
   };
@@ -95,7 +103,7 @@ export default function AdminMediaPage() {
         <div className="flex flex-wrap items-center gap-2">
           <select
             value={uploadFolder}
-            onChange={(e) => setUploadFolder(e.target.value)}
+            onChange={(e) => setUploadFolder(e.target.value as UploadFolder)}
             className="min-h-[40px] rounded-[8px] border border-border bg-surface px-3 text-xs font-medium"
           >
             <option value="job-images">job-images</option>
@@ -105,22 +113,37 @@ export default function AdminMediaPage() {
             <option value="short-notes">short-notes (PDF)</option>
             <option value="interview-materials">interview-materials (PDF)</option>
           </select>
-          <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-[8px] bg-primary px-4 text-xs font-semibold text-white hover:bg-primary-hover">
+          <label className={`inline-flex min-h-[40px] items-center gap-2 rounded-[8px] bg-primary px-4 text-xs font-semibold text-white ${uploading ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer hover:bg-primary-hover'}`}>
             <Upload className="h-4 w-4" />
-            {uploading ? 'Uploading...' : 'Upload File'}
+            {uploading ? `Uploading ${uploadProgress}%...` : 'Upload File'}
             <input
               type="file"
-              accept="image/jpeg,image/png,image/webp,application/pdf"
+              accept="image/jpeg,image/png,image/webp,application/pdf,.pdf"
               className="sr-only"
               disabled={uploading}
               onChange={(e) => {
                 const file = e.target.files?.[0];
                 if (file) void handleUpload(file);
+                e.target.value = '';
               }}
             />
           </label>
         </div>
       </div>
+
+      {uploading && (
+        <div className="space-y-1">
+          <div className="h-2 w-full overflow-hidden rounded-full bg-slate-200">
+            <div className="h-full bg-primary transition-all duration-150" style={{ width: `${uploadProgress}%` }} />
+          </div>
+          <p className="text-xs text-muted">Uploading directly to cloud storage… {uploadProgress}%</p>
+        </div>
+      )}
+      {uploadError && (
+        <div className="rounded-[8px] border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-danger">
+          {uploadError}
+        </div>
+      )}
 
       <div className="flex gap-2 flex-wrap">
         {['all', 'job-images', 'company-logos', 'resource-thumbnails', 'cheat-sheets', 'short-notes', 'interview-materials'].map(
@@ -157,10 +180,11 @@ export default function AdminMediaPage() {
               <div className="flex h-36 items-center justify-center overflow-hidden rounded-[8px] border border-border bg-canvas">
                 {a.resourceType === 'image' ? (
                   <img
-                    src={a.url}
+                    src={optimizeCloudinaryImageUrl(a.url, 400)}
                     alt={`${a.folder} asset`}
                     className="h-full w-full object-contain"
                     loading="lazy"
+                    decoding="async"
                   />
                 ) : (
                   <div className="flex flex-col items-center gap-1 text-accent">

@@ -63,8 +63,14 @@ export const memoryUpload = multer({
       'image/png',
       'image/webp',
       'application/pdf',
+      'application/x-pdf',
+      // Some mobile browsers report generic MIME for valid PDFs; magic-byte check enforces real format below
+      'application/octet-stream',
     ]);
-    if (!allowedMimes.has(file.mimetype.toLowerCase())) {
+    const mime = (file.mimetype || '').toLowerCase();
+    const ext = (file.originalname || '').toLowerCase();
+    const hasAllowedExt = /\.(jpe?g|png|webp|pdf)$/.test(ext);
+    if (!allowedMimes.has(mime) && !(mime === '' && hasAllowedExt)) {
       cb(new BadRequestError('Only JPEG, PNG, WebP images and PDF files are allowed.'));
       return;
     }

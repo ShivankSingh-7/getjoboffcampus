@@ -17,6 +17,9 @@ async function uniqueResourceSlug(title: string, suggested?: string): Promise<st
 
 async function syncResourcePdfVisibility(pdfAssetId: string | null | undefined, isPublic: boolean) {
   if (!pdfAssetId) return;
+  // IMPORTANT: Update visibility metadata ONLY — do NOT corrupt deliveryType!
+  // Cloudinary assets keep their real upload/authenticated deliveryType, and publicResourceController
+  // signs delivery URLs strictly using deliveryType once editorialState === 'PUBLISHED'.
   await Asset.updateOne(
     { _id: pdfAssetId },
     { $set: { visibility: isPublic ? 'public' : 'private' } }
@@ -82,12 +85,17 @@ export const createResource = asyncHandler(async (req: Request, res: Response) =
   }
 
   let pdfBytes: number | undefined = data.pdfBytes;
+  let pdfUrl: string | undefined;
+  let pdfPublicId: string | undefined;
+  let pdfResourceType: 'raw' | 'image' | undefined;
   if (data.pdfAssetId) {
     const pdf = await Asset.findById(data.pdfAssetId);
     if (pdf) {
       pdfBytes = pdf.bytes;
+      pdfUrl = pdf.secureUrl;
+      pdfPublicId = pdf.providerPublicId;
+      pdfResourceType = pdf.resourceType;
       pdf.referenceCount += 1;
-      pdf.visibility = 'private'; // Drafts stay private until published
       await pdf.save();
     }
   }
@@ -106,6 +114,9 @@ export const createResource = asyncHandler(async (req: Request, res: Response) =
     thumbnailAssetId: data.thumbnailAssetId || undefined,
     thumbnailUrl,
     pdfAssetId: data.pdfAssetId || undefined,
+    pdfUrl,
+    pdfPublicId,
+    pdfResourceType,
     pdfBytes,
     pdfFileName: data.pdfFileName || undefined,
     externalLinks: data.externalLinks ?? [],
@@ -154,12 +165,17 @@ export const updateResource = asyncHandler(async (req: Request, res: Response) =
       const pdf = await Asset.findById(newPdfId);
       if (pdf) {
         pdf.referenceCount += 1;
-        pdf.visibility = resource.editorialState === 'PUBLISHED' ? 'public' : 'private';
         await pdf.save();
         resource.pdfBytes = pdf.bytes;
+        resource.pdfUrl = pdf.secureUrl;
+        resource.pdfPublicId = pdf.providerPublicId;
+        resource.pdfResourceType = pdf.resourceType;
       }
     } else {
       resource.pdfBytes = undefined;
+      resource.pdfUrl = undefined;
+      resource.pdfPublicId = undefined;
+      resource.pdfResourceType = undefined;
     }
     resource.pdfAssetId = newPdfId ? (newPdfId as never) : undefined;
   }
@@ -290,6 +306,35 @@ export const scheduleResource = asyncHandler(async (req: Request, res: Response)
   resource.version += 1;
   resource.updatedBy = req.user!.id as never;
   await resource.save();
+
+  await recordAuditLog({
+    req,
+    action: 'RESOURCE_SCHEDULE',
+    entityType: 'resource',
+    entityId: String(resource._id),
+    summary: `Scheduled resource "${resource.title}" for ${scheduledAt.toISOString()}`,
+  });
+
+  sendSuccess(res, serializeResourceDetail(resource, true));
+});
+
+export const cancelScheduleResource = asyncHandler(async (req: Request, res: Response) => {
+  const resource = await Resource.findById(req.params.id);
+  if (!resource) throw new NotFoundError('Study resource not found.');
+
+  resource.editorialState = 'DRAFT';
+  resource.scheduledAt = null;
+  resource.version += 1;
+  resource.updatedBy = req.user!.id as never;
+  await resource.save();
+
+  await recordAuditLog({
+    req,
+    action: 'RESOURCE_CANCEL_SCHEDULE',
+    entityType: 'resource',
+    entityId: String(resource._id),
+    summary: `Cancelled schedule for resource "${resource.title}" (reverted to DRAFT)`,
+  });
 
   sendSuccess(res, serializeResourceDetail(resource, true));
 });

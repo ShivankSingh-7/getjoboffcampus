@@ -29,17 +29,24 @@ export interface StoredAssetResult {
   height?: number;
   secureUrl: string;
   visibility: AssetVisibility;
+  deliveryType: 'upload' | 'authenticated';
 }
 
 export interface StorageService {
   readonly providerName: 'cloudinary' | 'local-demo';
   upload(input: UploadInput): Promise<StoredAssetResult>;
-  delete(params: { providerPublicId: string; resourceType: 'image' | 'raw'; visibility: AssetVisibility }): Promise<void>;
+  delete(params: {
+    providerPublicId: string;
+    resourceType: 'image' | 'raw';
+    visibility: AssetVisibility;
+    deliveryType?: 'upload' | 'authenticated';
+  }): Promise<void>;
   getDeliveryUrl(params: {
     providerPublicId: string;
     resourceType: 'image' | 'raw';
     format: string;
     visibility: AssetVisibility;
+    deliveryType?: 'upload' | 'authenticated';
     download?: boolean;
     fileName?: string;
     width?: number;

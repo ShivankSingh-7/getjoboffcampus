@@ -12,6 +12,7 @@ export interface IAsset extends Document {
   height?: number;
   secureUrl: string;
   visibility: 'public' | 'private';
+  deliveryType?: 'upload' | 'authenticated';
   altText?: string;
   caption?: string;
   createdBy: Types.ObjectId;
@@ -33,6 +34,7 @@ const assetSchema = new Schema<IAsset>(
     height: { type: Number },
     secureUrl: { type: String, required: true },
     visibility: { type: String, enum: ['public', 'private'], default: 'public' },
+    deliveryType: { type: String, enum: ['upload', 'authenticated'] },
     altText: { type: String, maxlength: 240 },
     caption: { type: String, maxlength: 300 },
     createdBy: { type: Schema.Types.ObjectId, ref: 'User', required: true },
@@ -43,5 +45,6 @@ const assetSchema = new Schema<IAsset>(
 
 assetSchema.index({ referenceCount: 1, createdAt: 1 });
 assetSchema.index({ createdBy: 1, createdAt: -1 });
+assetSchema.index({ providerPublicId: 1 });
 
 export const Asset: Model<IAsset> = mongoose.models.Asset || mongoose.model<IAsset>('Asset', assetSchema);

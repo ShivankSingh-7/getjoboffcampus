@@ -10,6 +10,8 @@ interface ModalProps {
   description?: string;
   children: React.ReactNode;
   maxWidthClass?: string;
+  /** Keep false for forms so accidental outside clicks never discard entered data. */
+  closeOnBackdrop?: boolean;
 }
 
 export function Modal({
@@ -19,9 +21,19 @@ export function Modal({
   description,
   children,
   maxWidthClass = 'max-w-lg',
+  closeOnBackdrop = false,
 }: ModalProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  // Store latest onClose in a ref so inline arrow callbacks NEVER re-run the open effect
+  // (previously caused focus to jump off inputs onto the Close button on every keystroke,
+  // dismissing mobile keyboards and letting Space/Enter accidentally close the modal).
+  const onCloseRef = useRef(onClose);
+  const backdropMouseDownRef = useRef(false);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
 
   useEffect(() => {
     if (!open) return;
@@ -29,23 +41,30 @@ export function Modal({
     const prevOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
 
+    // Focus the first form input/select/textarea if present; otherwise the first focusable control.
     const focusTimer = window.setTimeout(() => {
-      const focusable = panelRef.current?.querySelector<HTMLElement>(
-        'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+      if (!panelRef.current) return;
+      if (panelRef.current.contains(document.activeElement)) return;
+      const firstInput = panelRef.current.querySelector<HTMLElement>(
+        'input:not([type="hidden"]):not([type="file"]):not([disabled]), select:not([disabled]), textarea:not([disabled])'
       );
-      focusable?.focus();
+      if (firstInput) {
+        firstInput.focus();
+      } else {
+        panelRef.current.focus();
+      }
     }, 10);
 
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
-        onClose();
+        onCloseRef.current();
         return;
       }
       if (e.key === 'Tab' && panelRef.current) {
         const nodes = Array.from(
           panelRef.current.querySelectorAll<HTMLElement>(
-            'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+            'button:not([disabled]), [href], input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
           )
         );
         if (nodes.length === 0) return;
@@ -68,7 +87,7 @@ export function Modal({
       document.removeEventListener('keydown', onKeyDown);
       previousFocusRef.current?.focus();
     };
-  }, [open, onClose]);
+  }, [open]);
 
   if (!open) return null;
 
@@ -76,7 +95,13 @@ export function Modal({
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-navy/50 p-4 backdrop-blur-[1px]"
       onMouseDown={(e) => {
-        if (e.target === e.currentTarget) onClose();
+        backdropMouseDownRef.current = e.target === e.currentTarget;
+      }}
+      onClick={(e) => {
+        if (closeOnBackdrop && backdropMouseDownRef.current && e.target === e.currentTarget) {
+          onCloseRef.current();
+        }
+        backdropMouseDownRef.current = false;
       }}
       role="dialog"
       aria-modal="true"
@@ -84,7 +109,8 @@ export function Modal({
     >
       <div
         ref={panelRef}
-        className={`relative max-h-[90vh] w-full overflow-y-auto rounded-[12px] border border-border bg-surface p-6 shadow-xl ${maxWidthClass}`}
+        tabIndex={-1}
+        className={`relative max-h-[90vh] w-full overflow-y-auto overscroll-contain rounded-[12px] border border-border bg-surface p-6 shadow-xl outline-none ${maxWidthClass}`}
       >
         <div className="flex items-start justify-between gap-4">
           <div>
@@ -95,7 +121,7 @@ export function Modal({
           </div>
           <button
             type="button"
-            onClick={onClose}
+            onClick={() => onCloseRef.current()}
             aria-label="Close dialog"
             className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-[8px] text-muted hover:bg-slate-100 hover:text-navy cursor-pointer"
           >

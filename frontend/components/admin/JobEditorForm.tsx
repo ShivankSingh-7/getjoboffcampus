@@ -7,18 +7,28 @@ import {
   AlertTriangle,
   ArrowDown,
   ArrowUp,
+  CalendarClock,
   Check,
   Copy,
   ExternalLink,
+  Eye,
   Plus,
+  RotateCcw,
   Trash2,
   Upload,
+  XCircle,
 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { uploadAssetWithProgress } from '@/lib/upload';
+import { useAuth } from '@/components/providers/AuthProvider';
+import { hasAdminPermission } from '@/lib/permissions';
+import { optimizeCloudinaryImageUrl } from '@/lib/format';
 import type {
   CompanyDTO,
   DeadlineMode,
+  EditorialState,
   JobDetailDTO,
+  JobLifecycleStatus,
   JobLocation,
   JobMediaItem,
   ResourceCardDTO,
@@ -43,13 +53,27 @@ interface DuplicateMatch {
   reason: string;
 }
 
+function toLocalDatetimeInput(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
 export function JobEditorForm({ existingJob }: { existingJob?: JobDetailDTO }) {
   const router = useRouter();
+  const { user } = useAuth();
   const { showToast } = useToast();
+  const canUnpublish = hasAdminPermission(user, 'jobs.manage');
 
   const [jobId, setJobId] = useState<string | null>(existingJob?.id ?? null);
   const [version, setVersion] = useState<number>(existingJob?.version ?? 1);
-  const [editorialState, setEditorialState] = useState(existingJob?.editorialState ?? 'DRAFT');
+  const [editorialState, setEditorialState] = useState<EditorialState>(existingJob?.editorialState ?? 'DRAFT');
+  const [lifecycleStatus, setLifecycleStatus] = useState<JobLifecycleStatus>(
+    existingJob?.lifecycleStatus ?? 'ACTIVE'
+  );
+  const [scheduledAt, setScheduledAt] = useState<string | null>(existingJob?.scheduledAt ?? null);
   const [slug, setSlug] = useState(existingJob?.slug ?? '');
   const [slugLocked, setSlugLocked] = useState(Boolean(existingJob?.slugLocked));
 
@@ -60,6 +84,8 @@ export function JobEditorForm({ existingJob }: { existingJob?: JobDetailDTO }) {
   const [newCompName, setNewCompName] = useState('');
   const [newCompWebsite, setNewCompWebsite] = useState('');
   const [newCompSummary, setNewCompSummary] = useState('');
+  const [creatingCompany, setCreatingCompany] = useState(false);
+  const [companyModalError, setCompanyModalError] = useState('');
 
   // A. Basic
   const [title, setTitle] = useState(existingJob?.title ?? '');
@@ -144,15 +170,41 @@ export function JobEditorForm({ existingJob }: { existingJob?: JobDetailDTO }) {
   const [seoDescription, setSeoDescription] = useState(existingJob?.seo?.description ?? '');
   const [suggestedSlug, setSuggestedSlug] = useState(existingJob?.slug ?? '');
   const [isFeatured, setIsFeatured] = useState(Boolean(existingJob?.isFeatured));
-  const [scheduleInput, setScheduleInput] = useState('');
+  const [scheduleInput, setScheduleInput] = useState(() => toLocalDatetimeInput(existingJob?.scheduledAt));
 
   // UI state
-  const [saving, setSaving] = useState(false);
-  const [publishing, setPublishing] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [activeAction, setActiveAction] = useState<
+    null | 'save' | 'publish' | 'schedule' | 'cancel-schedule' | 'unpublish' | 'expire' | 'archive' | 'reopen'
+  >(null);
   const [errorBanner, setErrorBanner] = useState('');
   const [publishErrors, setPublishErrors] = useState<string[]>([]);
   const [publishedShareUrl, setPublishedShareUrl] = useState('');
   const [previewOpen, setPreviewOpen] = useState(false);
+
+  const busy = activeAction !== null || uploadingMedia;
+  const isExpiredOrArchived =
+    editorialState === 'PUBLISHED' &&
+    (lifecycleStatus === 'EXPIRED' || lifecycleStatus === 'ARCHIVED');
+
+  const closeCompanyModal = useCallback(() => {
+    if (creatingCompany) return;
+    setCompanyModalOpen(false);
+    setCompanyModalError('');
+  }, [creatingCompany]);
+
+  const closePreviewModal = useCallback(() => setPreviewOpen(false), []);
+
+  const syncJobFromServer = (job: JobDetailDTO) => {
+    setJobId(job.id);
+    setVersion(job.version ?? version + 1);
+    setSlug(job.slug);
+    setSlugLocked(Boolean(job.slugLocked));
+    setEditorialState(job.editorialState ?? editorialState);
+    setLifecycleStatus(job.lifecycleStatus ?? job.lifecycle?.status ?? 'ACTIVE');
+    setScheduledAt(job.scheduledAt ?? null);
+    setScheduleInput(toLocalDatetimeInput(job.scheduledAt));
+  };
 
   useEffect(() => {
     void apiFetch<CompanyDTO[]>('/admin/companies?limit=100').then((res) => {
@@ -177,11 +229,20 @@ export function JobEditorForm({ existingJob }: { existingJob?: JobDetailDTO }) {
   }, [skills, category, pinnedResourceIds, excludedResourceIds]);
 
   useEffect(() => {
+    // Avoid unnecessary API calls when no skills or manual pins are configured yet
+    if (
+      skills.length === 0 &&
+      pinnedResourceIds.length === 0 &&
+      excludedResourceIds.length === 0
+    ) {
+      setSuggestedResources([]);
+      return;
+    }
     const timer = window.setTimeout(() => {
       void refreshSuggestions();
-    }, 300);
+    }, 350);
     return () => window.clearTimeout(timer);
-  }, [refreshSuggestions]);
+  }, [refreshSuggestions, skills.length, pinnedResourceIds.length, excludedResourceIds.length]);
 
   const checkDuplicates = async () => {
     if (!companyId || !title.trim()) return;
@@ -200,8 +261,15 @@ export function JobEditorForm({ existingJob }: { existingJob?: JobDetailDTO }) {
     }
   };
 
-  const handleCreateCompany = async () => {
-    if (!newCompName.trim()) return;
+  const handleCreateCompany = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (creatingCompany) return;
+    if (!newCompName.trim()) {
+      setCompanyModalError('Company name is required.');
+      return;
+    }
+    setCompanyModalError('');
+    setCreatingCompany(true);
     const res = await apiFetch<CompanyDTO>('/admin/companies', {
       method: 'POST',
       body: JSON.stringify({
@@ -210,8 +278,11 @@ export function JobEditorForm({ existingJob }: { existingJob?: JobDetailDTO }) {
         summary: newCompSummary.trim(),
       }),
     });
+    setCreatingCompany(false);
     if (!res.ok || !res.data) {
-      showToast(res.error?.message || 'Failed to add company.', 'error');
+      const msg = res.error?.message || 'Failed to add company.';
+      setCompanyModalError(msg);
+      showToast(msg, 'error');
       return;
     }
     setCompanies((prev) => [...prev, res.data!].sort((a, b) => a.name.localeCompare(b.name)));
@@ -220,6 +291,7 @@ export function JobEditorForm({ existingJob }: { existingJob?: JobDetailDTO }) {
     setNewCompName('');
     setNewCompWebsite('');
     setNewCompSummary('');
+    setCompanyModalError('');
     setCompanyModalOpen(false);
     showToast(`Added "${res.data.name}" and selected it.`, 'success');
   };
@@ -241,23 +313,24 @@ export function JobEditorForm({ existingJob }: { existingJob?: JobDetailDTO }) {
   };
 
   const handleMediaUpload = async (file: File, target: 'featured' | 'gallery') => {
+    if (uploadingMedia) return;
     setUploadingMedia(true);
-    const fd = new FormData();
-    fd.append('file', file);
-    fd.append('folder', 'job-images');
-    fd.append('visibility', 'public');
-    const res = await apiFetch<{ id: string; url: string }>('/admin/assets/upload', {
-      method: 'POST',
-      body: fd,
+    setUploadProgress(0);
+    const result = await uploadAssetWithProgress({
+      file,
+      folder: 'job-images',
+      visibility: 'public',
+      onProgress: setUploadProgress,
     });
     setUploadingMedia(false);
-    if (!res.ok || !res.data) {
-      showToast(res.error?.message || 'Image upload failed.', 'error');
+    if (!result.ok) {
+      showToast(result.error, 'error');
       return;
     }
+    setUploadProgress(0);
     const item: JobMediaItem = {
-      assetId: res.data.id,
-      url: res.data.url,
+      assetId: result.data.id,
+      url: result.data.url,
       altText: `${title || 'Job'} recruitment image`,
       caption: '',
       order: galleryImages.length,
@@ -322,41 +395,56 @@ export function JobEditorForm({ existingJob }: { existingJob?: JobDetailDTO }) {
     version,
   });
 
-  const saveDraft = async (): Promise<JobDetailDTO | null> => {
+  const saveJobInternal = async (
+    actionTag: 'save' | 'publish' | 'schedule'
+  ): Promise<JobDetailDTO | null> => {
     setErrorBanner('');
     setPublishErrors([]);
     if (!companyId) {
       setErrorBanner('Please select or create a company before saving.');
       return null;
     }
-    setSaving(true);
+    setActiveAction(actionTag);
     const res = await apiFetch<JobDetailDTO>(jobId ? `/admin/jobs/${jobId}` : '/admin/jobs', {
       method: jobId ? 'PUT' : 'POST',
       body: JSON.stringify(buildPayload()),
     });
-    setSaving(false);
 
     if (!res.ok || !res.data) {
-      setErrorBanner(res.error?.message || 'Could not save job draft.');
+      setActiveAction(null);
+      const msg = res.error?.message || 'Could not save job.';
+      setErrorBanner(msg);
+      showToast(msg, 'error');
       return null;
     }
-    setJobId(res.data.id);
-    setVersion(res.data.version ?? version + 1);
-    setSlug(res.data.slug);
-    setSlugLocked(Boolean(res.data.slugLocked));
-    setEditorialState(res.data.editorialState ?? editorialState);
-    showToast('Draft saved successfully.', 'success');
-    if (!existingJob) {
+    syncJobFromServer(res.data);
+    if (!existingJob && actionTag === 'save') {
       router.replace(`/admin/jobs/${res.data.id}/edit`);
     }
     return res.data;
   };
 
+  const handleSave = async () => {
+    if (busy) return;
+    const saved = await saveJobInternal('save');
+    setActiveAction(null);
+    if (saved) {
+      showToast(
+        editorialState === 'PUBLISHED'
+          ? isExpiredOrArchived
+            ? 'Job updated.'
+            : 'Changes saved.'
+          : 'Draft saved successfully.',
+        'success'
+      );
+    }
+  };
+
   const handlePublish = async () => {
-    const saved = await saveDraft();
+    if (busy) return;
+    const saved = await saveJobInternal('publish');
     if (!saved) return;
 
-    setPublishing(true);
     const res = await apiFetch<{ job: JobDetailDTO; shareUrl: string }>(
       `/admin/jobs/${saved.id}/publish`,
       {
@@ -364,7 +452,7 @@ export function JobEditorForm({ existingJob }: { existingJob?: JobDetailDTO }) {
         body: JSON.stringify({ editorConfirmed, duplicateOverride }),
       }
     );
-    setPublishing(false);
+    setActiveAction(null);
 
     if (!res.ok || !res.data) {
       if (res.error?.code === 'DUPLICATE_DETECTED') {
@@ -373,53 +461,113 @@ export function JobEditorForm({ existingJob }: { existingJob?: JobDetailDTO }) {
       }
       const pubErrs = (res.error?.details as { publish?: string[] })?.publish ?? [];
       setPublishErrors(pubErrs);
-      setErrorBanner(res.error?.message || 'Could not publish job.');
+      const msg = res.error?.message || 'Could not publish job.';
+      setErrorBanner(msg);
+      showToast(msg, 'error');
       return;
     }
 
-    setEditorialState('PUBLISHED');
-    setSlug(res.data.job.slug);
-    setSlugLocked(true);
-    setVersion(res.data.job.version ?? version + 1);
+    syncJobFromServer(res.data.job);
     setPublishedShareUrl(`${window.location.origin}/jobs/${res.data.job.slug}`);
     showToast('Job published!', 'success');
+    if (!existingJob) {
+      router.replace(`/admin/jobs/${res.data.job.id}/edit`);
+    }
   };
 
   const handleLifecycleAction = async (action: 'expire' | 'archive' | 'reopen' | 'withdraw') => {
-    if (!jobId) return;
+    if (busy || !jobId) return;
+    if (
+      action === 'withdraw' &&
+      !window.confirm('Unpublish this job? It will be hidden from active listings and job search.')
+    ) {
+      return;
+    }
+    if (
+      action === 'expire' &&
+      !window.confirm('Mark this job as expired now? Apply Now will be disabled immediately.')
+    ) {
+      return;
+    }
+
+    const mappedAction = action === 'withdraw' ? 'unpublish' : action;
+    setActiveAction(mappedAction);
+
     let path = `/admin/jobs/${jobId}/${action}`;
     let body: Record<string, unknown> = {};
     if (action === 'archive') {
       path = `/admin/jobs/${jobId}/expire`;
       body = { archive: true };
     } else if (action === 'reopen') {
-      body = { deadlineMode, deadlineInput: deadlineMode === 'SPECIFIC_DATE' ? deadlineInput : undefined };
+      body = {
+        deadlineMode,
+        deadlineInput: deadlineMode === 'SPECIFIC_DATE' ? deadlineInput : undefined,
+      };
     }
     const res = await apiFetch<JobDetailDTO>(path, {
       method: 'POST',
       body: JSON.stringify(body),
     });
+    setActiveAction(null);
     if (res.ok && res.data) {
-      setEditorialState(res.data.editorialState ?? editorialState);
-      setVersion(res.data.version ?? version + 1);
-      showToast(`Job updated (${action}).`, 'success');
+      syncJobFromServer(res.data);
+      const labelMap = {
+        expire: 'Job marked as expired.',
+        archive: 'Job archived.',
+        reopen: 'Job reopened and active again.',
+        withdraw: 'Job unpublished.',
+      };
+      showToast(labelMap[action], 'success');
     } else {
       showToast(res.error?.message || 'Action failed.', 'error');
     }
   };
 
   const handleSchedule = async () => {
-    const saved = await saveDraft();
-    if (!saved || !scheduleInput) return;
+    if (busy) return;
+    if (!scheduleInput) {
+      setErrorBanner('Choose a future date and time to schedule publication.');
+      return;
+    }
+    const scheduledDate = new Date(scheduleInput);
+    if (Number.isNaN(scheduledDate.getTime()) || scheduledDate.getTime() <= Date.now()) {
+      setErrorBanner('Schedule date/time must be in the future.');
+      return;
+    }
+    const saved = await saveJobInternal('schedule');
+    if (!saved) return;
     const res = await apiFetch<JobDetailDTO>(`/admin/jobs/${saved.id}/schedule`, {
       method: 'POST',
-      body: JSON.stringify({ scheduledAt: new Date(scheduleInput).toISOString() }),
+      body: JSON.stringify({ scheduledAt: scheduledDate.toISOString() }),
     });
+    setActiveAction(null);
     if (res.ok && res.data) {
-      setEditorialState('SCHEDULED');
-      showToast('Job scheduled for publication.', 'success');
+      syncJobFromServer(res.data);
+      showToast(
+        editorialState === 'SCHEDULED' ? 'Schedule updated.' : 'Job scheduled for publication.',
+        'success'
+      );
+      if (!existingJob) {
+        router.replace(`/admin/jobs/${res.data.id}/edit`);
+      }
     } else {
       showToast(res.error?.message || 'Could not schedule job.', 'error');
+    }
+  };
+
+  const handleCancelSchedule = async () => {
+    if (busy || !jobId) return;
+    if (!window.confirm('Cancel scheduled publication and revert to Draft?')) return;
+    setActiveAction('cancel-schedule');
+    const res = await apiFetch<JobDetailDTO>(`/admin/jobs/${jobId}/cancel-schedule`, {
+      method: 'POST',
+    });
+    setActiveAction(null);
+    if (res.ok && res.data) {
+      syncJobFromServer(res.data);
+      showToast('Schedule cancelled. Reverted to Draft.', 'info');
+    } else {
+      showToast(res.error?.message || 'Could not cancel schedule.', 'error');
     }
   };
 
@@ -429,32 +577,172 @@ export function JobEditorForm({ existingJob }: { existingJob?: JobDetailDTO }) {
     showToast('Permanent job link copied!', 'success');
   };
 
+  const displayStatus: EditorialState | JobLifecycleStatus =
+    editorialState === 'PUBLISHED' ? lifecycleStatus : editorialState;
+
   return (
     <div className="mx-auto max-w-4xl space-y-6 pb-16">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5 flex-wrap">
             <h1 className="text-2xl font-extrabold text-navy">
               {existingJob ? 'Edit Job Posting' : 'Create New Job'}
             </h1>
-            <StatusPill status={editorialState} />
+            <StatusPill status={displayStatus} />
           </div>
           {slug && (
             <p className="mt-1 font-mono text-xs text-muted">
               Permanent path: /jobs/{slug} {slugLocked ? '(immutable)' : '(editable until publish)'}
             </p>
           )}
+          {editorialState === 'SCHEDULED' && scheduledAt && (
+            <p className="mt-1 text-xs font-medium text-primary inline-flex items-center gap-1">
+              <CalendarClock className="h-3.5 w-3.5" />
+              Scheduled for {new Date(scheduledAt).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST
+            </p>
+          )}
         </div>
+
+        {/* Context-aware action buttons driven by actual backend state */}
         <div className="flex flex-wrap gap-2">
-          <Button type="button" variant="outline" onClick={() => setPreviewOpen(true)}>
-            Preview
-          </Button>
-          <Button type="button" variant="secondary" loading={saving} onClick={() => void saveDraft()}>
-            Save Draft
-          </Button>
-          <Button type="button" loading={publishing} onClick={() => void handlePublish()}>
-            {editorialState === 'PUBLISHED' ? 'Update & Publish' : 'Publish Job'}
-          </Button>
+          {editorialState === 'DRAFT' && (
+            <>
+              <Button type="button" variant="outline" disabled={busy} onClick={() => setPreviewOpen(true)}>
+                <Eye className="h-4 w-4" /> Preview
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                loading={activeAction === 'save'}
+                disabled={busy}
+                onClick={() => void handleSave()}
+              >
+                Save Draft
+              </Button>
+              <Button
+                type="button"
+                loading={activeAction === 'publish'}
+                disabled={busy}
+                onClick={() => void handlePublish()}
+              >
+                Publish
+              </Button>
+            </>
+          )}
+
+          {editorialState === 'PUBLISHED' && !isExpiredOrArchived && (
+            <>
+              {slug && (
+                <Link
+                  href={`/jobs/${slug}`}
+                  target="_blank"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] border border-border bg-surface px-4 text-sm font-semibold text-navy hover:bg-slate-50"
+                >
+                  View Live Post <ExternalLink className="h-3.5 w-3.5" />
+                </Link>
+              )}
+              <Button
+                type="button"
+                loading={activeAction === 'save'}
+                disabled={busy}
+                onClick={() => void handleSave()}
+              >
+                Save Changes
+              </Button>
+              {canUnpublish && (
+                <Button
+                  type="button"
+                  variant="danger"
+                  loading={activeAction === 'unpublish'}
+                  disabled={busy}
+                  onClick={() => void handleLifecycleAction('withdraw')}
+                >
+                  Unpublish
+                </Button>
+              )}
+            </>
+          )}
+
+          {editorialState === 'PUBLISHED' && isExpiredOrArchived && (
+            <>
+              {slug && (
+                <Link
+                  href={`/jobs/${slug}`}
+                  target="_blank"
+                  className="inline-flex min-h-[44px] items-center gap-1.5 rounded-[8px] border border-border bg-surface px-4 text-sm font-semibold text-navy hover:bg-slate-50"
+                >
+                  View Live Post <ExternalLink className="h-3.5 w-3.5" />
+                </Link>
+              )}
+              <Button
+                type="button"
+                variant="secondary"
+                loading={activeAction === 'save'}
+                disabled={busy}
+                onClick={() => void handleSave()}
+              >
+                Update Job
+              </Button>
+              <Button
+                type="button"
+                loading={activeAction === 'reopen'}
+                disabled={busy}
+                onClick={() => void handleLifecycleAction('reopen')}
+              >
+                <RotateCcw className="h-4 w-4" /> Reopen Job
+              </Button>
+            </>
+          )}
+
+          {editorialState === 'SCHEDULED' && (
+            <>
+              <Button type="button" variant="outline" disabled={busy} onClick={() => setPreviewOpen(true)}>
+                <Eye className="h-4 w-4" /> Preview
+              </Button>
+              <Button
+                type="button"
+                loading={activeAction === 'schedule'}
+                disabled={busy || !scheduleInput}
+                onClick={() => void handleSchedule()}
+              >
+                Update Schedule
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                loading={activeAction === 'cancel-schedule'}
+                disabled={busy}
+                onClick={() => void handleCancelSchedule()}
+              >
+                <XCircle className="h-4 w-4" /> Cancel Schedule
+              </Button>
+            </>
+          )}
+
+          {editorialState === 'WITHDRAWN' && (
+            <>
+              <Button type="button" variant="outline" disabled={busy} onClick={() => setPreviewOpen(true)}>
+                <Eye className="h-4 w-4" /> Preview
+              </Button>
+              <Button
+                type="button"
+                variant="secondary"
+                loading={activeAction === 'save'}
+                disabled={busy}
+                onClick={() => void handleSave()}
+              >
+                Save Draft
+              </Button>
+              <Button
+                type="button"
+                loading={activeAction === 'publish'}
+                disabled={busy}
+                onClick={() => void handlePublish()}
+              >
+                Publish
+              </Button>
+            </>
+          )}
         </div>
       </div>
 
@@ -876,41 +1164,51 @@ export function JobEditorForm({ existingJob }: { existingJob?: JobDetailDTO }) {
         </h2>
 
         <div className="flex flex-wrap gap-3">
-          <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-[8px] border border-border bg-canvas px-4 text-sm font-medium text-navy hover:bg-slate-100">
+          <label className={`inline-flex min-h-[40px] items-center gap-2 rounded-[8px] border border-border bg-canvas px-4 text-sm font-medium text-navy ${busy ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer hover:bg-slate-100'}`}>
             <Upload className="h-4 w-4" />
-            {uploadingMedia ? 'Uploading...' : 'Upload Featured Banner'}
+            {uploadingMedia ? `Uploading ${uploadProgress}%...` : 'Upload Featured Banner'}
             <input
               type="file"
               accept="image/jpeg,image/png,image/webp"
               className="sr-only"
-              disabled={uploadingMedia}
+              disabled={busy}
               onChange={(e) => {
                 const file = e.target.files?.[0];
                 if (file) void handleMediaUpload(file, 'featured');
+                e.target.value = '';
               }}
             />
           </label>
-          <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-[8px] border border-border bg-canvas px-4 text-sm font-medium text-navy hover:bg-slate-100">
+          <label className={`inline-flex min-h-[40px] items-center gap-2 rounded-[8px] border border-border bg-canvas px-4 text-sm font-medium text-navy ${busy || galleryImages.length >= 5 ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer hover:bg-slate-100'}`}>
             <Upload className="h-4 w-4" />
             Add Gallery Image ({galleryImages.length}/5)
             <input
               type="file"
               accept="image/jpeg,image/png,image/webp"
               className="sr-only"
-              disabled={uploadingMedia || galleryImages.length >= 5}
+              disabled={busy || galleryImages.length >= 5}
               onChange={(e) => {
                 const file = e.target.files?.[0];
                 if (file) void handleMediaUpload(file, 'gallery');
+                e.target.value = '';
               }}
             />
           </label>
         </div>
 
+        {uploadingMedia && (
+          <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+            <div className="h-full bg-primary transition-all duration-150" style={{ width: `${uploadProgress}%` }} />
+          </div>
+        )}
+
         {featuredImage && (
           <div className="rounded-[10px] border border-border bg-canvas p-3 flex flex-col gap-3 sm:flex-row sm:items-center">
             <img
-              src={featuredImage.url}
+              src={optimizeCloudinaryImageUrl(featuredImage.url, 320)}
               alt={featuredImage.altText}
+              loading="lazy"
+              decoding="async"
               className="h-20 w-32 rounded object-cover border border-border shrink-0"
             />
             <div className="flex-1 space-y-2">
@@ -1107,45 +1405,73 @@ export function JobEditorForm({ existingJob }: { existingJob?: JobDetailDTO }) {
 
         {/* Schedule & lifecycle actions */}
         <div className="border-t border-border pt-4 flex flex-wrap items-end gap-3">
-          <div className="flex-1 min-w-[200px]">
-            <Input
-              label="Schedule Publication (optional)"
-              type="datetime-local"
-              value={scheduleInput}
-              onChange={(e) => setScheduleInput(e.target.value)}
-            />
-          </div>
-          <Button type="button" variant="outline" disabled={!scheduleInput} onClick={() => void handleSchedule()}>
-            Schedule
-          </Button>
-          {jobId && editorialState === 'PUBLISHED' && (
+          {(editorialState === 'DRAFT' || editorialState === 'SCHEDULED') && (
             <>
-              <Button type="button" variant="outline" onClick={() => void handleLifecycleAction('expire')}>
+              <div className="flex-1 min-w-[200px]">
+                <Input
+                  label="Schedule Publication (IST)"
+                  type="datetime-local"
+                  value={scheduleInput}
+                  onChange={(e) => setScheduleInput(e.target.value)}
+                />
+              </div>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busy || !scheduleInput}
+                loading={activeAction === 'schedule'}
+                onClick={() => void handleSchedule()}
+              >
+                {editorialState === 'SCHEDULED' ? 'Update Schedule' : 'Schedule'}
+              </Button>
+            </>
+          )}
+          {jobId && editorialState === 'PUBLISHED' && !isExpiredOrArchived && (
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busy}
+                loading={activeAction === 'expire'}
+                onClick={() => void handleLifecycleAction('expire')}
+              >
                 Expire Now
               </Button>
-              <Button type="button" variant="outline" onClick={() => void handleLifecycleAction('archive')}>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={busy}
+                loading={activeAction === 'archive'}
+                onClick={() => void handleLifecycleAction('archive')}
+              >
                 Archive
-              </Button>
-              <Button type="button" variant="outline" onClick={() => void handleLifecycleAction('reopen')}>
-                Reopen / Extend
-              </Button>
-              <Button type="button" variant="danger" onClick={() => void handleLifecycleAction('withdraw')}>
-                Withdraw
               </Button>
             </>
           )}
         </div>
       </section>
 
-      {/* Inline Add Company Modal */}
+      {/* Inline Add Company Modal — stable close handler + no backdrop discard + proper form */}
       <Modal
         open={companyModalOpen}
-        onClose={() => setCompanyModalOpen(false)}
+        onClose={closeCompanyModal}
         title="Add New Company"
         description="Your job draft will not be lost."
+        closeOnBackdrop={false}
       >
-        <div className="space-y-4">
-          <Input label="Company Name *" value={newCompName} onChange={(e) => setNewCompName(e.target.value)} />
+        <form onSubmit={handleCreateCompany} className="space-y-4">
+          {companyModalError && (
+            <div className="rounded-[8px] border border-red-200 bg-red-50 px-3 py-2 text-xs text-danger">
+              {companyModalError}
+            </div>
+          )}
+          <Input
+            label="Company Name *"
+            required
+            value={newCompName}
+            onChange={(e) => setNewCompName(e.target.value)}
+            placeholder="e.g. Microsoft"
+          />
           <Input
             label="Careers Website URL"
             type="url"
@@ -1160,22 +1486,23 @@ export function JobEditorForm({ existingJob }: { existingJob?: JobDetailDTO }) {
             onChange={(e) => setNewCompSummary(e.target.value)}
           />
           <div className="flex justify-end gap-2">
-            <Button type="button" variant="outline" onClick={() => setCompanyModalOpen(false)}>
+            <Button type="button" variant="outline" disabled={creatingCompany} onClick={closeCompanyModal}>
               Cancel
             </Button>
-            <Button type="button" onClick={() => void handleCreateCompany()}>
+            <Button type="submit" loading={creatingCompany}>
               Save Company
             </Button>
           </div>
-        </div>
+        </form>
       </Modal>
 
       {/* Private Draft Preview Modal */}
       <Modal
         open={previewOpen}
-        onClose={() => setPreviewOpen(false)}
+        onClose={closePreviewModal}
         title="Draft Preview (Private, noindex)"
         maxWidthClass="max-w-2xl"
+        closeOnBackdrop
       >
         <div className="space-y-3 text-sm">
           <div className="text-xs font-semibold text-muted uppercase">

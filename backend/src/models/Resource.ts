@@ -31,6 +31,9 @@ export interface IResource extends Document {
   thumbnailAssetId?: Types.ObjectId;
   thumbnailUrl?: string;
   pdfAssetId?: Types.ObjectId;
+  pdfUrl?: string;
+  pdfPublicId?: string;
+  pdfResourceType?: 'raw' | 'image';
   pdfBytes?: number;
   pdfFileName?: string;
   externalLinks: IExternalLinkItem[];
@@ -85,6 +88,9 @@ const resourceSchema = new Schema<IResource>(
     thumbnailAssetId: { type: Schema.Types.ObjectId, ref: 'Asset' },
     thumbnailUrl: { type: String, trim: true, maxlength: 1000 },
     pdfAssetId: { type: Schema.Types.ObjectId, ref: 'Asset' },
+    pdfUrl: { type: String, trim: true, maxlength: 1000 },
+    pdfPublicId: { type: String, trim: true, maxlength: 400 },
+    pdfResourceType: { type: String, enum: ['raw', 'image'] },
     pdfBytes: { type: Number, min: 0 },
     pdfFileName: { type: String, trim: true, maxlength: 160 },
     externalLinks: { type: [externalLinkSchema], default: [] },

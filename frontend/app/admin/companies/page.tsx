@@ -3,6 +3,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Plus, Trash2, Upload } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { uploadAssetWithProgress } from '@/lib/upload';
 import type { CompanyDTO } from '@/lib/types';
 import { Button, CompanyAvatar, Input, Textarea } from '@/components/ui/primitives';
 import { Modal } from '@/components/ui/Modal';
@@ -20,6 +21,9 @@ export default function AdminCompaniesPage() {
   const [logoUrl, setLogoUrl] = useState('');
   const [logoAssetId, setLogoAssetId] = useState('');
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState(0);
+  const [saving, setSaving] = useState(false);
+  const [formError, setFormError] = useState('');
 
   const loadCompanies = useCallback(async () => {
     const res = await apiFetch<CompanyDTO[]>('/admin/companies?limit=100');
@@ -30,6 +34,12 @@ export default function AdminCompaniesPage() {
     void loadCompanies();
   }, [loadCompanies]);
 
+  const closeModal = useCallback(() => {
+    if (saving || uploading) return;
+    setModalOpen(false);
+    setFormError('');
+  }, [saving, uploading]);
+
   const openCreate = () => {
     setEditing(null);
     setName('');
@@ -37,6 +47,8 @@ export default function AdminCompaniesPage() {
     setSummary('');
     setLogoUrl('');
     setLogoAssetId('');
+    setFormError('');
+    setUploadProgress(0);
     setModalOpen(true);
   };
 
@@ -47,30 +59,41 @@ export default function AdminCompaniesPage() {
     setSummary(c.summary);
     setLogoUrl(c.logoUrl);
     setLogoAssetId('');
+    setFormError('');
+    setUploadProgress(0);
     setModalOpen(true);
   };
 
   const handleLogoUpload = async (file: File) => {
     setUploading(true);
-    const fd = new FormData();
-    fd.append('file', file);
-    fd.append('folder', 'company-logos');
-    fd.append('visibility', 'public');
-    const res = await apiFetch<{ id: string; url: string }>('/admin/assets/upload', {
-      method: 'POST',
-      body: fd,
+    setUploadProgress(0);
+    setFormError('');
+    const result = await uploadAssetWithProgress({
+      file,
+      folder: 'company-logos',
+      visibility: 'public',
+      onProgress: setUploadProgress,
     });
     setUploading(false);
-    if (res.ok && res.data) {
-      setLogoAssetId(res.data.id);
-      setLogoUrl(res.data.url);
-      showToast('Logo uploaded.', 'success');
-    } else {
-      showToast(res.error?.message || 'Logo upload failed.', 'error');
+    if (!result.ok) {
+      setFormError(result.error);
+      showToast(result.error, 'error');
+      return;
     }
+    setLogoAssetId(result.data.id);
+    setLogoUrl(result.data.url);
+    showToast('Logo uploaded.', 'success');
   };
 
-  const handleSave = async () => {
+  const handleSave = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (saving || uploading) return;
+    if (!name.trim()) {
+      setFormError('Company name is required.');
+      return;
+    }
+    setFormError('');
+    setSaving(true);
     const res = await apiFetch<CompanyDTO>(
       editing ? `/admin/companies/${editing.id}` : '/admin/companies',
       {
@@ -84,8 +107,11 @@ export default function AdminCompaniesPage() {
         }),
       }
     );
+    setSaving(false);
     if (!res.ok) {
-      showToast(res.error?.message || 'Failed to save company.', 'error');
+      const msg = res.error?.message || 'Failed to save company.';
+      setFormError(msg);
+      showToast(msg, 'error');
       return;
     }
     setModalOpen(false);
@@ -111,7 +137,7 @@ export default function AdminCompaniesPage() {
           <h1 className="text-2xl font-extrabold text-navy">Companies</h1>
           <p className="text-sm text-muted">Add a company once and reuse its logo and summary across jobs.</p>
         </div>
-        <Button onClick={openCreate}>
+        <Button type="button" onClick={openCreate}>
           <Plus className="h-4 w-4" /> Add Company
         </Button>
       </div>
@@ -128,7 +154,7 @@ export default function AdminCompaniesPage() {
             </div>
             {c.summary && <p className="text-xs text-muted line-clamp-2">{c.summary}</p>}
             <div className="mt-auto flex items-center justify-end gap-2 pt-2 border-t border-border">
-              <Button size="sm" variant="outline" onClick={() => openEdit(c)}>
+              <Button type="button" size="sm" variant="outline" onClick={() => openEdit(c)}>
                 Edit
               </Button>
               <button
@@ -146,36 +172,74 @@ export default function AdminCompaniesPage() {
 
       <Modal
         open={modalOpen}
-        onClose={() => setModalOpen(false)}
+        onClose={closeModal}
         title={editing ? 'Edit Company' : 'Add Company'}
+        closeOnBackdrop={false}
       >
-        <div className="space-y-4">
-          <Input label="Company Name *" value={name} onChange={(e) => setName(e.target.value)} />
-          <Input label="Website URL" value={website} onChange={(e) => setWebsite(e.target.value)} />
-          <Textarea label="Summary" rows={3} value={summary} onChange={(e) => setSummary(e.target.value)} />
-          <div className="flex items-center gap-3">
-            <CompanyAvatar name={name || 'CO'} logoUrl={logoUrl} />
-            <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-[8px] border border-border bg-canvas px-3 text-xs font-semibold text-navy">
-              <Upload className="h-3.5 w-3.5" />
-              {uploading ? 'Uploading...' : 'Upload Logo'}
-              <input
-                type="file"
-                accept="image/jpeg,image/png,image/webp"
-                className="sr-only"
-                onChange={(e) => {
-                  const f = e.target.files?.[0];
-                  if (f) void handleLogoUpload(f);
-                }}
-              />
-            </label>
+        <form onSubmit={handleSave} className="space-y-4">
+          {formError && (
+            <div className="rounded-[8px] border border-red-200 bg-red-50 px-3 py-2 text-xs text-danger">
+              {formError}
+            </div>
+          )}
+          <Input
+            label="Company Name *"
+            required
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="e.g. Microsoft"
+          />
+          <Input
+            label="Website URL"
+            type="url"
+            value={website}
+            onChange={(e) => setWebsite(e.target.value)}
+            placeholder="https://careers.company.com"
+          />
+          <Textarea
+            label="Summary"
+            rows={3}
+            value={summary}
+            onChange={(e) => setSummary(e.target.value)}
+            placeholder="Brief description of the company..."
+          />
+          <div className="space-y-2">
+            <div className="flex items-center gap-3">
+              <CompanyAvatar name={name || 'CO'} logoUrl={logoUrl} />
+              <label className="inline-flex min-h-[40px] cursor-pointer items-center gap-2 rounded-[8px] border border-border bg-canvas px-3 text-xs font-semibold text-navy hover:bg-slate-100">
+                <Upload className="h-3.5 w-3.5" />
+                {uploading ? `Uploading ${uploadProgress}%...` : 'Upload Logo'}
+                <input
+                  type="file"
+                  accept="image/jpeg,image/png,image/webp"
+                  className="sr-only"
+                  disabled={uploading}
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) void handleLogoUpload(f);
+                    e.target.value = '';
+                  }}
+                />
+              </label>
+            </div>
+            {uploading && (
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
+                <div
+                  className="h-full bg-primary transition-all duration-150"
+                  style={{ width: `${uploadProgress}%` }}
+                />
+              </div>
+            )}
           </div>
           <div className="flex justify-end gap-2">
-            <Button variant="outline" onClick={() => setModalOpen(false)}>
+            <Button type="button" variant="outline" disabled={saving || uploading} onClick={closeModal}>
               Cancel
             </Button>
-            <Button onClick={() => void handleSave()}>Save</Button>
+            <Button type="submit" loading={saving} disabled={uploading}>
+              {editing ? 'Save Changes' : 'Save Company'}
+            </Button>
           </div>
-        </div>
+        </form>
       </Modal>
     </div>
   );
