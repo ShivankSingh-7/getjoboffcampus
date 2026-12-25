@@ -293,3 +293,68 @@ export const scheduleResource = asyncHandler(async (req: Request, res: Response)
 
   sendSuccess(res, serializeResourceDetail(resource, true));
 });
+
+export const restoreResource = asyncHandler(async (req: Request, res: Response) => {
+  const resource = await Resource.findById(req.params.id);
+  if (!resource) throw new NotFoundError('Study resource not found.');
+
+  const targetState = req.body?.publish === true ? 'PUBLISHED' : 'DRAFT';
+  resource.editorialState = targetState;
+  if (targetState === 'PUBLISHED' && !resource.publishedAt) {
+    resource.publishedAt = new Date();
+  }
+  resource.version += 1;
+  resource.updatedBy = req.user!.id as never;
+  await resource.save();
+
+  await syncResourcePdfVisibility(
+    resource.pdfAssetId ? String(resource.pdfAssetId) : null,
+    targetState === 'PUBLISHED'
+  );
+
+  await recordAuditLog({
+    req,
+    action: 'RESOURCE_RESTORE',
+    entityType: 'resource',
+    entityId: String(resource._id),
+    summary: `Restored resource "${resource.title}" to ${targetState}`,
+  });
+
+  sendSuccess(res, serializeResourceDetail(resource, true));
+});
+
+export const deleteResource = asyncHandler(async (req: Request, res: Response) => {
+  const resource = await Resource.findById(req.params.id);
+  if (!resource) throw new NotFoundError('Study resource not found.');
+
+  const assetIds = [
+    ...(resource.pdfAssetId ? [String(resource.pdfAssetId)] : []),
+    ...(resource.thumbnailAssetId ? [String(resource.thumbnailAssetId)] : []),
+  ];
+  for (const id of assetIds) {
+    await Asset.updateOne({ _id: id, referenceCount: { $gt: 0 } }, { $inc: { referenceCount: -1 } }).catch(
+      () => undefined
+    );
+  }
+
+  const { Bookmark, Job } = await import('../models/index.js');
+  await Promise.all([
+    Bookmark.deleteMany({ targetType: 'resource', targetId: resource._id }),
+    Job.updateMany(
+      {},
+      { $pull: { pinnedResourceIds: resource._id, excludedResourceIds: resource._id } }
+    ),
+    Resource.deleteOne({ _id: resource._id }),
+  ]);
+
+  await recordAuditLog({
+    req,
+    action: 'RESOURCE_DELETE',
+    entityType: 'resource',
+    entityId: String(resource._id),
+    summary: `Permanently deleted study resource "${resource.title}"`,
+    metadata: { slug: resource.slug, previousState: resource.editorialState },
+  });
+
+  sendSuccess(res, { deleted: true, id: String(resource._id) });
+});

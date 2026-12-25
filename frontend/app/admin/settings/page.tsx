@@ -1,7 +1,10 @@
 'use client';
 
 import React, { useEffect, useState } from 'react';
+import { ShieldAlert } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { useAuth } from '@/components/providers/AuthProvider';
+import { isOwner } from '@/lib/permissions';
 import { Button, Input, MultiTagInput } from '@/components/ui/primitives';
 import { ChangePasswordCard } from '@/components/account/ChangePasswordCard';
 import { useToast } from '@/components/providers/ToastProvider';
@@ -22,11 +25,13 @@ interface SettingsForm {
 }
 
 export default function AdminSettingsPage() {
+  const { user } = useAuth();
   const { showToast } = useToast();
   const [form, setForm] = useState<SettingsForm | null>(null);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
+    if (!isOwner(user)) return;
     void apiFetch<SettingsForm>('/admin/settings').then((res) => {
       if (res.ok && res.data) {
         setForm({
@@ -45,7 +50,24 @@ export default function AdminSettingsPage() {
         });
       }
     });
-  }, []);
+  }, [user]);
+
+  if (!isOwner(user)) {
+    return (
+      <div className="mx-auto max-w-2xl space-y-6">
+        <div className="rounded-[12px] border border-red-200 bg-red-50 p-6 text-sm text-danger flex items-center gap-3">
+          <ShieldAlert className="h-5 w-5 shrink-0" />
+          <div>
+            <p className="font-bold">Owner access required (HTTP 403)</p>
+            <p className="mt-0.5">
+              Website-wide branding, settings, and social links can only be modified by the Owner. To change your own password, use the form below or open <strong>My Profile</strong>.
+            </p>
+          </div>
+        </div>
+        <ChangePasswordCard />
+      </div>
+    );
+  }
 
   if (!form) return <div className="text-sm text-muted">Loading settings...</div>;
 
@@ -134,23 +156,8 @@ export default function AdminSettingsPage() {
         />
       </div>
 
-      <div className="rounded-[12px] border border-border bg-surface p-6 space-y-3">
-        <h2 className="text-base font-bold text-navy">Future AdSense Flag (Keep Disabled Until Approved)</h2>
-        <label className="flex items-center gap-2 text-sm text-navy">
-          <input
-            type="checkbox"
-            checked={form.adsEnabled}
-            onChange={(e) => setForm({ ...form, adsEnabled: e.target.checked })}
-            className="h-4 w-4"
-          />
-          Enable AdSense reserved spaces (also requires server env ADSENSE_ENABLED=true)
-        </label>
-        <Input
-          label="AdSense Client ID (optional)"
-          value={form.adsenseClientId}
-          onChange={(e) => setForm({ ...form, adsenseClientId: e.target.value })}
-          placeholder="ca-pub-..."
-        />
+      <div className="rounded-[12px] border border-border bg-surface p-6 text-sm text-muted">
+        Advertisement / AdSense configuration is managed under <strong className="text-navy">Advertisements</strong> in the sidebar.
       </div>
 
       <Button type="submit" loading={saving}>

@@ -3,6 +3,24 @@ export type DeadlineMode = 'SPECIFIC_DATE' | 'OPEN_UNTIL_FILLED' | 'NOT_DISCLOSE
 export type JobLifecycleStatus = 'ACTIVE' | 'CLOSING_SOON' | 'EXPIRED' | 'ARCHIVED';
 export type UserRole = 'USER' | 'ADMIN' | 'OWNER';
 
+export type AdminPermission =
+  | 'jobs.manage'
+  | 'jobs.delete'
+  | 'resources.manage'
+  | 'resources.delete'
+  | 'media.manage'
+  | 'companies.manage'
+  | 'analytics.view'
+  | 'ads.manage'
+  | 'reports.manage';
+
+export interface PermissionDefinition {
+  key: AdminPermission;
+  label: string;
+  description: string;
+  group: 'Content' | 'Operations' | 'Growth';
+}
+
 export type ResourceCategory =
   | 'cheat-sheets'
   | 'notes'
@@ -189,6 +207,9 @@ export interface UserDTO {
   email: string;
   displayName: string;
   role: UserRole;
+  permissions?: AdminPermission[];
+  isActive?: boolean;
+  lastLoginAt?: string | null;
   emailVerified: boolean;
   preferences: {
     skills: string[];

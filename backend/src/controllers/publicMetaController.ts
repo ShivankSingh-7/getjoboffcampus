@@ -1,13 +1,18 @@
 import type { Request, Response } from 'express';
 import {
+  DEFAULT_LEGAL_PAGES,
   DEFAULT_SITE_SETTINGS,
   Job,
+  LEGAL_PAGE_SLUGS,
+  LegalPage,
   Report,
   Resource,
   SiteSettings,
   type IJob,
   type IResource,
+  type LegalPageSlug,
 } from '../models/index.js';
+import { renderMarkdownToSafeHtml } from '../services/sanitize.js';
 import { isDatabaseConnected } from '../config/db.js';
 import { env } from '../config/env.js';
 import { escapeRegex } from '../services/slug.js';
@@ -239,5 +244,24 @@ export const getSitemapData = asyncHandler(async (_req: Request, res: Response) 
   sendSuccess(res, {
     jobs: jobs.map((j) => ({ slug: j.slug, lastModified: j.updatedAt || j.publishedAt })),
     resources: resources.map((r) => ({ slug: r.slug, lastModified: r.updatedAt || r.publishedAt })),
+  });
+});
+
+export const getPublicLegalPage = asyncHandler(async (req: Request, res: Response) => {
+  const slug = String(req.params.slug ?? '').toLowerCase() as LegalPageSlug;
+  if (!LEGAL_PAGE_SLUGS.includes(slug)) {
+    res.status(404).json({ ok: false, error: { code: 'NOT_FOUND', message: 'Legal page not found.' } });
+    return;
+  }
+
+  const stored = await LegalPage.findOne({ slug }).lean();
+  const fallback = DEFAULT_LEGAL_PAGES[slug];
+
+  sendSuccess(res, {
+    slug,
+    title: stored?.title ?? fallback.title,
+    bodyHtml: stored?.bodyHtml ?? renderMarkdownToSafeHtml(fallback.bodyMarkdown),
+    isDraft: stored ? Boolean(stored.isDraft) : fallback.isDraft,
+    updatedAt: stored?.updatedAt ?? null,
   });
 });

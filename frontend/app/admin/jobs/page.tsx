@@ -2,15 +2,19 @@
 
 import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { Copy, ExternalLink, Plus, Search } from 'lucide-react';
+import { Copy, ExternalLink, Plus, Search, Trash2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { useAuth } from '@/components/providers/AuthProvider';
+import { hasAdminPermission } from '@/lib/permissions';
 import type { JobDetailDTO } from '@/lib/types';
 import { StatusPill } from '@/components/ui/primitives';
 import { formatDateIST } from '@/lib/format';
 import { useToast } from '@/components/providers/ToastProvider';
 
 export default function AdminJobsListPage() {
+  const { user } = useAuth();
   const { showToast } = useToast();
+  const canDelete = hasAdminPermission(user, 'jobs.delete');
   const [jobs, setJobs] = useState<JobDetailDTO[]>([]);
   const [q, setQ] = useState('');
   const [stateFilter, setStateFilter] = useState('');
@@ -34,6 +38,23 @@ export default function AdminJobsListPage() {
   const copyLink = async (slug: string) => {
     await navigator.clipboard.writeText(`${window.location.origin}/jobs/${slug}`);
     showToast('Job share URL copied.', 'success');
+  };
+
+  const handleDeleteJob = async (job: JobDetailDTO) => {
+    if (
+      !window.confirm(
+        `Permanently delete job "${job.title}" (${job.company.name})? This action cannot be undone and will be logged.`
+      )
+    ) {
+      return;
+    }
+    const res = await apiFetch(`/admin/jobs/${job.id}`, { method: 'DELETE' });
+    if (!res.ok) {
+      showToast(res.error?.message || 'Could not delete job.', 'error');
+      return;
+    }
+    showToast('Job permanently deleted.', 'info');
+    void loadJobs();
   };
 
   return (
@@ -154,6 +175,16 @@ export default function AdminJobsListPage() {
                       >
                         Edit
                       </Link>
+                      {canDelete && (
+                        <button
+                          type="button"
+                          onClick={() => void handleDeleteJob(j)}
+                          title="Permanently delete job"
+                          className="rounded p-1.5 text-danger hover:bg-red-50 cursor-pointer"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>

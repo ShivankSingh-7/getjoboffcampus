@@ -257,8 +257,11 @@ export const analyticsEventSchema = z.object({
   skill: z.string().trim().max(64).optional(),
 });
 
+import { ADMIN_PERMISSION_KEYS } from '../config/permissions.js';
+
 export const settingsUpdateSchema = z.object({
   siteName: z.string().trim().min(2).max(100).optional(),
+  tagline: z.string().trim().max(200).optional(),
   contactEmail: z.string().trim().email().max(160).optional().or(z.literal('')),
   socialLinks: z
     .object({
@@ -273,6 +276,62 @@ export const settingsUpdateSchema = z.object({
   defaultDeadlineMode: z.enum(['SPECIFIC_DATE', 'OPEN_UNTIL_FILLED', 'NOT_DISCLOSED']).optional(),
   adsEnabled: z.boolean().optional(),
   adsenseClientId: z.string().trim().max(80).optional(),
+});
+
+export const adsConfigUpdateSchema = z.object({
+  enabled: z.boolean(),
+  publisherId: z
+    .string()
+    .trim()
+    .max(80)
+    .refine((v) => !v || /^ca-pub-\d{10,20}$/.test(v), {
+      message: 'Publisher ID must look like ca-pub-1234567890123456',
+    }),
+  unitIds: z
+    .object({
+      jobListInline: z.string().trim().max(80).optional().default(''),
+      jobDetailMid: z.string().trim().max(80).optional().default(''),
+      jobDetailBottom: z.string().trim().max(80).optional().default(''),
+      resourceDetailInline: z.string().trim().max(80).optional().default(''),
+      sidebarBanner: z.string().trim().max(80).optional().default(''),
+    })
+    .optional(),
+  placements: z
+    .object({
+      jobListInline: z.boolean().optional(),
+      jobDetailMid: z.boolean().optional(),
+      jobDetailBottom: z.boolean().optional(),
+      resourceDetailInline: z.boolean().optional(),
+      sidebarBanner: z.boolean().optional(),
+    })
+    .optional(),
+});
+
+const permissionKeySchema = z.enum(ADMIN_PERMISSION_KEYS);
+
+export const createAdminSchema = z.object({
+  displayName: z.string().trim().min(2, 'Name must be at least 2 characters').max(80),
+  email: z.string().trim().email('Enter a valid email address').max(160),
+  password: z.string().min(8, 'Password must be at least 8 characters').max(128),
+  permissions: z.array(permissionKeySchema).optional(),
+});
+
+export const updateAdminSchema = z.object({
+  displayName: z.string().trim().min(2).max(80).optional(),
+  email: z.string().trim().email().max(160).optional(),
+  permissions: z.array(permissionKeySchema).optional(),
+  newPassword: z.string().min(8).max(128).optional().or(z.literal('')),
+});
+
+export const suspendAccountSchema = z.object({
+  suspended: z.boolean(),
+  reason: z.string().trim().max(300).optional(),
+});
+
+export const legalPageUpdateSchema = z.object({
+  title: z.string().trim().min(2).max(140),
+  bodyMarkdown: z.string().min(10).max(50000),
+  isDraft: z.boolean().optional(),
 });
 
 export const bookmarkToggleSchema = z.object({

@@ -21,6 +21,29 @@ const ALLOWED_FOLDERS = new Set<LogicalFolder>([
   'interview-materials',
 ]);
 
+export const listAssets = asyncHandler(async (req: Request, res: Response) => {
+  const folder = String(req.query.folder ?? '').trim();
+  const filter = folder && folder !== 'all' ? { folder } : {};
+  const assets = await Asset.find(filter).sort({ createdAt: -1 }).limit(120).lean();
+
+  sendSuccess(
+    res,
+    assets.map((a) => ({
+      id: String(a._id),
+      provider: a.provider,
+      resourceType: a.resourceType,
+      format: a.format,
+      folder: a.folder,
+      bytes: a.bytes,
+      url: a.secureUrl,
+      visibility: a.visibility,
+      altText: a.altText || '',
+      referenceCount: a.referenceCount ?? 0,
+      createdAt: a.createdAt,
+    }))
+  );
+});
+
 export const uploadAsset = asyncHandler(async (req: Request, res: Response) => {
   const file = req.file;
   if (!file || !file.buffer) {
@@ -104,9 +127,23 @@ export const deleteAsset = asyncHandler(async (req: Request, res: Response) => {
   const asset = await Asset.findById(req.params.id);
   if (!asset) throw new NotFoundError('Asset not found.');
 
-  if (asset.referenceCount > 0) {
+  // Cross-check live references across Companies, Jobs, and Resources to prevent deleting shared media
+  const { Company, Job, Resource } = await import('../models/index.js');
+  const [companyRefs, jobRefs, resourceRefs] = await Promise.all([
+    Company.countDocuments({ logoAssetId: asset._id }),
+    Job.countDocuments({
+      $or: [{ 'featuredImage.assetId': asset._id }, { 'galleryImages.assetId': asset._id }],
+    }),
+    Resource.countDocuments({
+      $or: [{ pdfAssetId: asset._id }, { thumbnailAssetId: asset._id }],
+    }),
+  ]);
+  const totalRefs = companyRefs + jobRefs + resourceRefs;
+
+  if (totalRefs > 0 || asset.referenceCount > 0) {
     throw new ConflictError(
-      'This file is currently referenced by a company, job, or resource. Remove its reference first.'
+      `This file is still in use (${totalRefs || asset.referenceCount} reference(s)). Remove its reference from published content before deleting.`,
+      { companyRefs, jobRefs, resourceRefs }
     );
   }
 

@@ -22,4 +22,5 @@ export { Bookmark, type IBookmark } from './Bookmark.js';
 export { Report, type IReport, type ReportReason, type ReportStatus } from './Report.js';
 export { AnalyticsEvent, type IAnalyticsEvent, type AnalyticsEventType } from './AnalyticsEvent.js';
 export { AuditLog, type IAuditLog } from './AuditLog.js';
-export { SiteSettings, DEFAULT_SITE_SETTINGS, type ISiteSettings } from './SiteSettings.js';
+export { SiteSettings, DEFAULT_SITE_SETTINGS, DEFAULT_ADS_CONFIG, type ISiteSettings } from './SiteSettings.js';
+export { LegalPage, DEFAULT_LEGAL_PAGES, LEGAL_PAGE_SLUGS, type ILegalPage, type LegalPageSlug } from './LegalPage.js';

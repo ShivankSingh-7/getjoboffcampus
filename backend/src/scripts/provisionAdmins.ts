@@ -1,6 +1,7 @@
 import { connectDatabase, disconnectDatabase } from '../config/db.js';
 import { env } from '../config/env.js';
 import { User } from '../models/User.js';
+import { DEFAULT_ADMIN_PERMISSIONS } from '../config/permissions.js';
 import { hashPassword } from '../services/auth.js';
 import { recordAuditLog } from '../services/audit.js';
 
@@ -63,6 +64,8 @@ async function main() {
       passwordHash,
       displayName: spec.name || spec.email.split('@')[0],
       role: spec.role,
+      permissions: spec.role === 'ADMIN' ? [...DEFAULT_ADMIN_PERMISSIONS] : [],
+      tokenVersion: 1,
       isActive: true,
       emailVerified: true,
     });

@@ -632,3 +632,29 @@ export const withdrawJob = asyncHandler(async (req: Request, res: Response) => {
 
   sendSuccess(res, serializeJobDetail(job, new Date(), true));
 });
+
+export const deleteJob = asyncHandler(async (req: Request, res: Response) => {
+  const job = await Job.findById(req.params.id);
+  if (!job) throw new NotFoundError('Job not found.');
+
+  const assetIds = [
+    ...(job.featuredImage?.assetId ? [String(job.featuredImage.assetId)] : []),
+    ...(job.galleryImages ?? []).map((g) => (g.assetId ? String(g.assetId) : '')).filter(Boolean),
+  ];
+
+  await updateAssetRefs(assetIds, []);
+  const { Bookmark } = await import('../models/Bookmark.js');
+  await Bookmark.deleteMany({ targetType: 'job', targetId: job._id });
+  await Job.deleteOne({ _id: job._id });
+
+  await recordAuditLog({
+    req,
+    action: 'JOB_DELETE',
+    entityType: 'job',
+    entityId: String(job._id),
+    summary: `Permanently deleted job "${job.title}" (${job.companyNameSnapshot})`,
+    metadata: { slug: job.slug, previousState: job.editorialState },
+  });
+
+  sendSuccess(res, { deleted: true, id: String(job._id) });
+});

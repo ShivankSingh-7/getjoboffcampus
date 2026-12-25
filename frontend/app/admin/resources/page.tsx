@@ -1,23 +1,65 @@
 'use client';
 
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import Link from 'next/link';
-import { ExternalLink, Plus } from 'lucide-react';
+import { ExternalLink, Plus, RotateCcw, Trash2 } from 'lucide-react';
 import { apiFetch } from '@/lib/api';
+import { useAuth } from '@/components/providers/AuthProvider';
+import { hasAdminPermission } from '@/lib/permissions';
 import type { ResourceDetailDTO } from '@/lib/types';
 import { getResourceCategoryLabel } from '@/lib/constants';
 import { StatusPill } from '@/components/ui/primitives';
+import { useToast } from '@/components/providers/ToastProvider';
 
 export default function AdminResourcesPage() {
+  const { user } = useAuth();
+  const { showToast } = useToast();
+  const canDelete = hasAdminPermission(user, 'resources.delete');
+
   const [items, setItems] = useState<ResourceDetailDTO[]>([]);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => {
-    void apiFetch<ResourceDetailDTO[]>('/admin/resources?limit=50').then((res) => {
-      if (res.ok && Array.isArray(res.data)) setItems(res.data);
-      setLoading(false);
-    });
+  const loadItems = useCallback(async () => {
+    setLoading(true);
+    const res = await apiFetch<ResourceDetailDTO[]>('/admin/resources?limit=50');
+    if (res.ok && Array.isArray(res.data)) setItems(res.data);
+    setLoading(false);
   }, []);
+
+  useEffect(() => {
+    void loadItems();
+  }, [loadItems]);
+
+  const handleRestore = async (r: ResourceDetailDTO) => {
+    if (!window.confirm(`Restore "${r.title}" back to Draft?`)) return;
+    const res = await apiFetch(`/admin/resources/${r.id}/restore`, {
+      method: 'POST',
+      body: JSON.stringify({ publish: false }),
+    });
+    if (!res.ok) {
+      showToast(res.error?.message || 'Failed to restore resource.', 'error');
+      return;
+    }
+    showToast('Resource restored to Draft.', 'success');
+    void loadItems();
+  };
+
+  const handleDelete = async (r: ResourceDetailDTO) => {
+    if (
+      !window.confirm(
+        `Permanently delete study resource "${r.title}"? This will unlink it from any jobs and cannot be undone.`
+      )
+    ) {
+      return;
+    }
+    const res = await apiFetch(`/admin/resources/${r.id}`, { method: 'DELETE' });
+    if (!res.ok) {
+      showToast(res.error?.message || 'Failed to delete resource.', 'error');
+      return;
+    }
+    showToast('Study resource permanently deleted.', 'info');
+    void loadItems();
+  };
 
   return (
     <div className="space-y-5">
@@ -92,12 +134,32 @@ export default function AdminResourcesPage() {
                           <ExternalLink className="h-4 w-4" />
                         </Link>
                       )}
+                      {r.editorialState === 'WITHDRAWN' && (
+                        <button
+                          type="button"
+                          onClick={() => void handleRestore(r)}
+                          title="Restore to Draft"
+                          className="rounded p-1.5 text-primary hover:bg-primary-soft cursor-pointer"
+                        >
+                          <RotateCcw className="h-4 w-4" />
+                        </button>
+                      )}
                       <Link
                         href={`/admin/resources/${r.id}/edit`}
                         className="rounded-[6px] border border-border px-2.5 py-1 text-xs font-semibold text-navy hover:bg-slate-50"
                       >
                         Edit
                       </Link>
+                      {canDelete && (
+                        <button
+                          type="button"
+                          onClick={() => void handleDelete(r)}
+                          title="Permanently delete resource"
+                          className="rounded p-1.5 text-danger hover:bg-red-50 cursor-pointer"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
                     </div>
                   </td>
                 </tr>

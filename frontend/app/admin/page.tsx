@@ -3,11 +3,15 @@
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { apiFetch } from '@/lib/api';
+import { useAuth } from '@/components/providers/AuthProvider';
+import { isOwner } from '@/lib/permissions';
 import type { DashboardDTO } from '@/lib/types';
 import { StatusPill } from '@/components/ui/primitives';
 import { formatRelativeDate } from '@/lib/format';
 
 export default function AdminDashboardPage() {
+  const { user } = useAuth();
+  const ownerAccess = isOwner(user);
   const [data, setData] = useState<DashboardDTO | null>(null);
   const [error, setError] = useState('');
 
@@ -75,7 +79,7 @@ export default function AdminDashboardPage() {
         ))}
       </div>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_360px]">
+      <div className={`grid grid-cols-1 gap-6 ${ownerAccess ? 'lg:grid-cols-[minmax(0,1fr)_360px]' : ''}`}>
         {/* Recent Jobs */}
         <section className="rounded-[12px] border border-border bg-surface overflow-hidden">
           <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
@@ -127,10 +131,14 @@ export default function AdminDashboardPage() {
           </div>
         </section>
 
-        {/* Recent Audit Activity */}
+        {/* Recent Audit Activity (Owner only) */}
+        {ownerAccess && (
         <section className="rounded-[12px] border border-border bg-surface">
-          <div className="border-b border-border px-5 py-3.5">
-            <h2 className="text-base font-bold text-navy">Recent Editorial Activity</h2>
+          <div className="flex items-center justify-between border-b border-border px-5 py-3.5">
+            <h2 className="text-base font-bold text-navy">Recent Security &amp; Editorial Activity</h2>
+            <Link href="/admin/security-logs" className="text-xs font-semibold text-primary hover:underline">
+              View all
+            </Link>
           </div>
           <ul className="divide-y divide-border">
             {data.recentActivity.map((a) => (
@@ -146,6 +154,7 @@ export default function AdminDashboardPage() {
             )}
           </ul>
         </section>
+        )}
       </div>
     </div>
   );

@@ -14,6 +14,7 @@ export interface AccessTokenPayload {
   sub: string;
   role: UserRole;
   displayName: string;
+  tv?: number;
   type: 'access';
 }
 

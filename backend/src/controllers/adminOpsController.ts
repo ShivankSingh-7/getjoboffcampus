@@ -3,12 +3,15 @@ import {
   AnalyticsEvent,
   AuditLog,
   Company,
+  DEFAULT_ADS_CONFIG,
   DEFAULT_SITE_SETTINGS,
   Job,
   Report,
   Resource,
   SiteSettings,
+  User,
 } from '../models/index.js';
+import { env } from '../config/env.js';
 import { computeJobLifecycle } from '../services/lifecycle.js';
 import { recordAuditLog } from '../services/audit.js';
 import { getISTDateOffsetKey } from '../utils/dates.js';
@@ -17,7 +20,7 @@ import { asyncHandler, sendSuccess } from '../utils/response.js';
 
 export const getDashboardStats = asyncHandler(async (_req: Request, res: Response) => {
   const now = new Date();
-  const [allJobs, resourceCounts, openReports, companyCount, recentAudit] = await Promise.all([
+  const [allJobs, resourceCounts, openReports, companyCount] = await Promise.all([
     Job.find({})
       .select('title companyNameSnapshot slug editorialState deadlineMode deadlineAt manualExpiredAt archivedAt updatedAt publishedAt stats')
       .sort({ updatedAt: -1 })
@@ -25,8 +28,11 @@ export const getDashboardStats = asyncHandler(async (_req: Request, res: Respons
     Resource.aggregate([{ $group: { _id: '$editorialState', count: { $sum: 1 } } }]),
     Report.countDocuments({ status: 'OPEN' }),
     Company.countDocuments({}),
-    AuditLog.find({}).sort({ createdAt: -1 }).limit(12).lean(),
   ]);
+  const recentAudit =
+    _req.user?.role === 'OWNER'
+      ? await AuditLog.find({}).sort({ createdAt: -1 }).limit(12).lean()
+      : [];
 
   let drafts = 0;
   let scheduled = 0;
@@ -186,13 +192,42 @@ export const updateReport = asyncHandler(async (req: Request, res: Response) => 
 });
 
 export const getAnalyticsSummary = asyncHandler(async (req: Request, res: Response) => {
-  const days = Math.min(90, Math.max(7, Number.parseInt(String(req.query.days ?? '30'), 10) || 30));
-  const startDayKey = getISTDateOffsetKey(new Date(), -days);
+  const period = String(req.query.period ?? '').toLowerCase();
+  let days = Number.parseInt(String(req.query.days ?? ''), 10);
+  if (period === 'daily') days = 1;
+  else if (period === 'weekly') days = 7;
+  else if (period === 'monthly') days = 30;
+  else if (Number.isNaN(days)) days = 30;
+  days = Math.min(90, Math.max(1, days));
 
-  const [eventCounts, topSources, topSkills, topJobs, topResources, editorActivity] = await Promise.all([
+  const startDayKey = getISTDateOffsetKey(new Date(), -(days - 1));
+
+  const [
+    eventCounts,
+    dailySeries,
+    topSources,
+    topSkills,
+    topJobs,
+    topCompanies,
+    topResources,
+    editorActivity,
+    jobViewTotals,
+    resourceViewTotals,
+    registeredUsers,
+  ] = await Promise.all([
     AnalyticsEvent.aggregate([
       { $match: { dayKey: { $gte: startDayKey } } },
       { $group: { _id: '$eventType', count: { $sum: 1 } } },
+    ]),
+    AnalyticsEvent.aggregate([
+      { $match: { dayKey: { $gte: startDayKey } } },
+      {
+        $group: {
+          _id: { dayKey: '$dayKey', eventType: '$eventType' },
+          count: { $sum: 1 },
+        },
+      },
+      { $sort: { '_id.dayKey': 1 } },
     ]),
     AnalyticsEvent.aggregate([
       { $match: { dayKey: { $gte: startDayKey }, source: { $exists: true, $ne: null } } },
@@ -211,6 +246,19 @@ export const getAnalyticsSummary = asyncHandler(async (req: Request, res: Respon
       .sort({ 'stats.applyClicks': -1, 'stats.views': -1 })
       .limit(8)
       .lean(),
+    Job.aggregate([
+      { $match: { editorialState: 'PUBLISHED' } },
+      {
+        $group: {
+          _id: '$companyNameSnapshot',
+          jobsCount: { $sum: 1 },
+          totalViews: { $sum: '$stats.views' },
+          totalApplyClicks: { $sum: '$stats.applyClicks' },
+        },
+      },
+      { $sort: { totalApplyClicks: -1, totalViews: -1 } },
+      { $limit: 8 },
+    ]),
     Resource.find({ editorialState: 'PUBLISHED' })
       .select('title slug category stats')
       .sort({ 'stats.downloads': -1, 'stats.views': -1 })
@@ -222,20 +270,59 @@ export const getAnalyticsSummary = asyncHandler(async (req: Request, res: Respon
       { $sort: { count: -1 } },
       { $limit: 15 },
     ]),
+    Job.aggregate([
+      { $group: { _id: null, views: { $sum: '$stats.views' }, applyClicks: { $sum: '$stats.applyClicks' } } },
+    ]),
+    Resource.aggregate([
+      { $group: { _id: null, views: { $sum: '$stats.views' }, downloads: { $sum: '$stats.downloads' } } },
+    ]),
+    User.countDocuments({ role: 'USER' }),
   ]);
 
   const counts = Object.fromEntries(eventCounts.map((e) => [String(e._id), e.count]));
+  const bucketMap = new Map<
+    string,
+    { dayKey: string; pageViews: number; applyClicks: number; downloadClicks: number; searches: number }
+  >();
+  for (const row of dailySeries) {
+    const dk = String(row._id.dayKey);
+    const et = String(row._id.eventType);
+    const entry = bucketMap.get(dk) ?? {
+      dayKey: dk,
+      pageViews: 0,
+      applyClicks: 0,
+      downloadClicks: 0,
+      searches: 0,
+    };
+    if (et === 'job_view' || et === 'resource_view') entry.pageViews += row.count;
+    if (et === 'job_apply_click') entry.applyClicks += row.count;
+    if (et === 'resource_download_click') entry.downloadClicks += row.count;
+    if (et === 'search_query') entry.searches += row.count;
+    bucketMap.set(dk, entry);
+  }
 
   sendSuccess(res, {
     rangeDays: days,
+    period: period || (days === 1 ? 'daily' : days === 7 ? 'weekly' : 'monthly'),
     note: 'Counts are aggregate estimates (clicks are not confirmed employer applications or completed downloads).',
+    totals: {
+      jobViews: jobViewTotals[0]?.views ?? 0,
+      resourceViews: resourceViewTotals[0]?.views ?? 0,
+      totalPageViews: (jobViewTotals[0]?.views ?? 0) + (resourceViewTotals[0]?.views ?? 0),
+      totalApplyClicks: jobViewTotals[0]?.applyClicks ?? 0,
+      totalDownloads: resourceViewTotals[0]?.downloads ?? 0,
+      registeredUsers,
+    },
     events: {
+      jobViews: counts.job_view ?? 0,
+      resourceViews: counts.resource_view ?? 0,
       applyClicks: counts.job_apply_click ?? 0,
       downloadClicks: counts.resource_download_click ?? 0,
       searchQueries: counts.search_query ?? 0,
       preparePopupOpens: counts.prepare_popup_open ?? 0,
       preparePopupContinues: counts.prepare_popup_continue ?? 0,
     },
+    series: Array.from(bucketMap.values()).sort((a, b) => a.dayKey.localeCompare(b.dayKey)),
     topSources: topSources.map((s) => ({ source: String(s._id), count: s.count })),
     topSkills: topSkills.map((s) => ({ skill: String(s._id), count: s.count })),
     topJobs: topJobs.map((j) => ({
@@ -245,6 +332,12 @@ export const getAnalyticsSummary = asyncHandler(async (req: Request, res: Respon
       slug: j.slug,
       views: j.stats?.views ?? 0,
       applyClicks: j.stats?.applyClicks ?? 0,
+    })),
+    topCompanies: topCompanies.map((c) => ({
+      name: String(c._id || 'Unknown'),
+      jobsCount: c.jobsCount,
+      views: c.totalViews,
+      applyClicks: c.totalApplyClicks,
     })),
     topResources: topResources.map((r) => ({
       id: String(r._id),
@@ -262,6 +355,91 @@ export const getAnalyticsSummary = asyncHandler(async (req: Request, res: Respon
   });
 });
 
+export const getAdsConfig = asyncHandler(async (_req: Request, res: Response) => {
+  const settings = await SiteSettings.findOne({ key: 'default' }).lean();
+  const cfg = settings?.adsConfig ?? DEFAULT_ADS_CONFIG;
+  sendSuccess(res, {
+    enabled: Boolean(cfg.enabled ?? settings?.adsEnabled ?? false),
+    publisherId: cfg.publisherId || settings?.adsenseClientId || '',
+    unitIds: {
+      jobListInline: cfg.unitIds?.jobListInline || '',
+      jobDetailMid: cfg.unitIds?.jobDetailMid || '',
+      jobDetailBottom: cfg.unitIds?.jobDetailBottom || '',
+      resourceDetailInline: cfg.unitIds?.resourceDetailInline || '',
+      sidebarBanner: cfg.unitIds?.sidebarBanner || '',
+    },
+    placements: {
+      jobListInline: Boolean(cfg.placements?.jobListInline),
+      jobDetailMid: Boolean(cfg.placements?.jobDetailMid),
+      jobDetailBottom: Boolean(cfg.placements?.jobDetailBottom),
+      resourceDetailInline: Boolean(cfg.placements?.resourceDetailInline),
+      sidebarBanner: Boolean(cfg.placements?.sidebarBanner),
+    },
+    serverEnvEnabled: env.ADSENSE_ENABLED,
+    reportingConnected: false,
+    note: 'AdSense account ownership, banking, and payout settings remain exclusively in Google AdSense outside this dashboard. Revenue reporting requires linking the AdSense Management API.',
+    updatedAt: cfg.updatedAt ?? settings?.updatedAt ?? null,
+  });
+});
+
+export const updateAdsConfig = asyncHandler(async (req: Request, res: Response) => {
+  const body = req.body as {
+    enabled: boolean;
+    publisherId: string;
+    unitIds?: Record<string, string>;
+    placements?: Record<string, boolean>;
+  };
+
+  const before = await SiteSettings.findOne({ key: 'default' }).select('adsConfig adsEnabled adsenseClientId').lean();
+
+  const updated = await SiteSettings.findOneAndUpdate(
+    { key: 'default' },
+    {
+      $set: {
+        adsEnabled: body.enabled,
+        adsenseClientId: body.publisherId || '',
+        adsConfig: {
+          enabled: body.enabled,
+          publisherId: body.publisherId || '',
+          unitIds: {
+            jobListInline: body.unitIds?.jobListInline || '',
+            jobDetailMid: body.unitIds?.jobDetailMid || '',
+            jobDetailBottom: body.unitIds?.jobDetailBottom || '',
+            resourceDetailInline: body.unitIds?.resourceDetailInline || '',
+            sidebarBanner: body.unitIds?.sidebarBanner || '',
+          },
+          placements: {
+            jobListInline: Boolean(body.placements?.jobListInline),
+            jobDetailMid: Boolean(body.placements?.jobDetailMid),
+            jobDetailBottom: Boolean(body.placements?.jobDetailBottom),
+            resourceDetailInline: Boolean(body.placements?.resourceDetailInline),
+            sidebarBanner: Boolean(body.placements?.sidebarBanner),
+          },
+          reportingConnected: false,
+          updatedAt: new Date(),
+        },
+      },
+    },
+    { upsert: true, new: true }
+  ).lean();
+
+  await recordAuditLog({
+    req,
+    action: 'ADS_CONFIG_UPDATE',
+    entityType: 'ads',
+    entityId: 'default',
+    summary: `Updated advertisement configuration (enabled: ${body.enabled})`,
+    metadata: {
+      previousEnabled: before?.adsConfig?.enabled ?? before?.adsEnabled ?? false,
+      newEnabled: body.enabled,
+      placements: body.placements ?? {},
+      publisherIdSet: Boolean(body.publisherId),
+    },
+  });
+
+  sendSuccess(res, updated?.adsConfig ?? DEFAULT_ADS_CONFIG);
+});
+
 export const getAdminSettings = asyncHandler(async (_req: Request, res: Response) => {
   const settings = await SiteSettings.findOne({ key: 'default' }).lean();
   sendSuccess(res, settings ?? DEFAULT_SITE_SETTINGS);
@@ -269,11 +447,21 @@ export const getAdminSettings = asyncHandler(async (_req: Request, res: Response
 
 export const updateAdminSettings = asyncHandler(async (req: Request, res: Response) => {
   const body = req.body;
+  const changedFields: string[] = [];
+  if (body.siteName !== undefined) changedFields.push('siteName');
+  if (body.tagline !== undefined) changedFields.push('tagline');
+  if (body.contactEmail !== undefined) changedFields.push('contactEmail');
+  if (body.socialLinks !== undefined) changedFields.push('socialLinks');
+  if (body.jobCategories !== undefined) changedFields.push('jobCategories');
+  if (body.popularSkills !== undefined) changedFields.push('popularSkills');
+  if (body.defaultDeadlineMode !== undefined) changedFields.push('defaultDeadlineMode');
+
   const updated = await SiteSettings.findOneAndUpdate(
     { key: 'default' },
     {
       $set: {
         ...(body.siteName !== undefined ? { siteName: body.siteName } : {}),
+        ...(body.tagline !== undefined ? { tagline: body.tagline } : {}),
         ...(body.contactEmail !== undefined ? { contactEmail: body.contactEmail } : {}),
         ...(body.socialLinks !== undefined
           ? {
@@ -299,10 +487,10 @@ export const updateAdminSettings = asyncHandler(async (req: Request, res: Respon
 
   await recordAuditLog({
     req,
-    action: 'SETTINGS_UPDATE',
+    action: body.socialLinks !== undefined && changedFields.length === 1 ? 'SOCIAL_LINKS_UPDATE' : 'SETTINGS_UPDATE',
     entityType: 'settings',
     entityId: 'default',
-    summary: 'Updated site settings',
+    summary: `Owner updated site settings (${changedFields.join(', ') || 'settings'})`,
   });
 
   sendSuccess(res, updated);

@@ -20,12 +20,26 @@ export function serializeCompany(company: ICompany | Record<string, unknown>) {
   };
 }
 
+import { ADMIN_PERMISSION_KEYS } from '../config/permissions.js';
+
 export function serializeUser(user: IUser) {
+  const effectivePermissions =
+    user.role === 'OWNER'
+      ? [...ADMIN_PERMISSION_KEYS]
+      : user.role === 'ADMIN'
+        ? Array.isArray(user.permissions)
+          ? user.permissions
+          : []
+        : [];
+
   return {
     id: String(user._id),
     email: user.email,
     displayName: user.displayName,
     role: user.role,
+    permissions: effectivePermissions,
+    isActive: Boolean(user.isActive),
+    lastLoginAt: user.lastLoginAt ?? null,
     emailVerified: Boolean(user.emailVerified),
     preferences: {
       skills: user.preferences?.skills ?? [],

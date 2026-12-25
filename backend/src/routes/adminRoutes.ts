@@ -8,6 +8,7 @@ import {
 import {
   checkJobDuplicates,
   createJob,
+  deleteJob,
   expireJob,
   getAdminJob,
   listAdminJobs,
@@ -20,79 +21,142 @@ import {
 } from '../controllers/adminJobController.js';
 import {
   createResource,
+  deleteResource,
   getAdminResource,
   listAdminResources,
   publishResource,
+  restoreResource,
   scheduleResource,
   unpublishResource,
   updateResource,
 } from '../controllers/adminResourceController.js';
-import { deleteAsset, uploadAsset } from '../controllers/adminAssetController.js';
+import { deleteAsset, listAssets, uploadAsset } from '../controllers/adminAssetController.js';
 import {
   getAdminSettings,
+  getAdsConfig,
   getAnalyticsSummary,
   getDashboardStats,
-  listAuditLogs,
   listReports,
   updateAdminSettings,
+  updateAdsConfig,
   updateReport,
 } from '../controllers/adminOpsController.js';
-import { requireAdmin } from '../middleware/auth.js';
+import {
+  createTeamAdmin,
+  exportPlatformData,
+  listLegalPages,
+  listOwnerAuditLogs,
+  listRegisteredUsers,
+  listTeamMembers,
+  removeRegisteredUser,
+  removeTeamAdmin,
+  revokeTeamAdminSessions,
+  revokeUserSessions,
+  setTeamAdminSuspension,
+  setUserSuspension,
+  updateLegalPage,
+  updateTeamAdmin,
+} from '../controllers/ownerController.js';
+import { requireAdmin, requirePermission, requireRole } from '../middleware/auth.js';
 import { memoryUpload } from '../middleware/upload.js';
 import { uploadLimiter } from '../middleware/rateLimit.js';
 import { validateBody } from '../middleware/validate.js';
 import {
+  adsConfigUpdateSchema,
   companySchema,
+  createAdminSchema,
   jobDraftSchema,
+  legalPageUpdateSchema,
   reportUpdateSchema,
   resourceDraftSchema,
   settingsUpdateSchema,
+  suspendAccountSchema,
+  updateAdminSchema,
 } from '../validation/schemas.js';
 
 export const adminRouter = Router();
 
-// Every admin route requires authenticated ADMIN or OWNER role
+// Every admin route requires an active authenticated ADMIN or OWNER session (live DB check)
 adminRouter.use(...requireAdmin);
 
-// Dashboard
+const onlyOwner = requireRole('OWNER');
+
+// Dashboard (activity logs inside dashboard are filtered to OWNER only)
 adminRouter.get('/dashboard', getDashboardStats);
 
 // Companies
-adminRouter.get('/companies', listCompanies);
-adminRouter.post('/companies', validateBody(companySchema), createCompany);
-adminRouter.put('/companies/:id', validateBody(companySchema), updateCompany);
-adminRouter.delete('/companies/:id', deleteCompany);
+adminRouter.get('/companies', requirePermission('companies.manage'), listCompanies);
+adminRouter.post('/companies', requirePermission('companies.manage'), validateBody(companySchema), createCompany);
+adminRouter.put('/companies/:id', requirePermission('companies.manage'), validateBody(companySchema), updateCompany);
+adminRouter.delete('/companies/:id', requirePermission('companies.manage'), deleteCompany);
 
 // Jobs
-adminRouter.get('/jobs', listAdminJobs);
-adminRouter.post('/jobs/check-duplicates', checkJobDuplicates);
-adminRouter.post('/jobs/suggest-resources', suggestResourcesForDraft);
-adminRouter.get('/jobs/:id', getAdminJob);
-adminRouter.post('/jobs', validateBody(jobDraftSchema), createJob);
-adminRouter.put('/jobs/:id', validateBody(jobDraftSchema), updateJob);
-adminRouter.post('/jobs/:id/publish', publishJob);
-adminRouter.post('/jobs/:id/schedule', scheduleJob);
-adminRouter.post('/jobs/:id/expire', expireJob);
-adminRouter.post('/jobs/:id/reopen', reopenJob);
-adminRouter.post('/jobs/:id/withdraw', withdrawJob);
+adminRouter.get('/jobs', requirePermission('jobs.manage'), listAdminJobs);
+adminRouter.post('/jobs/check-duplicates', requirePermission('jobs.manage'), checkJobDuplicates);
+adminRouter.post('/jobs/suggest-resources', requirePermission('jobs.manage'), suggestResourcesForDraft);
+adminRouter.get('/jobs/:id', requirePermission('jobs.manage'), getAdminJob);
+adminRouter.post('/jobs', requirePermission('jobs.manage'), validateBody(jobDraftSchema), createJob);
+adminRouter.put('/jobs/:id', requirePermission('jobs.manage'), validateBody(jobDraftSchema), updateJob);
+adminRouter.post('/jobs/:id/publish', requirePermission('jobs.manage'), publishJob);
+adminRouter.post('/jobs/:id/schedule', requirePermission('jobs.manage'), scheduleJob);
+adminRouter.post('/jobs/:id/expire', requirePermission('jobs.manage'), expireJob);
+adminRouter.post('/jobs/:id/reopen', requirePermission('jobs.manage'), reopenJob);
+adminRouter.post('/jobs/:id/withdraw', requirePermission('jobs.manage'), withdrawJob);
+adminRouter.delete('/jobs/:id', requirePermission('jobs.delete'), deleteJob);
 
 // Study resources
-adminRouter.get('/resources', listAdminResources);
-adminRouter.get('/resources/:id', getAdminResource);
-adminRouter.post('/resources', validateBody(resourceDraftSchema), createResource);
-adminRouter.put('/resources/:id', validateBody(resourceDraftSchema), updateResource);
-adminRouter.post('/resources/:id/publish', publishResource);
-adminRouter.post('/resources/:id/unpublish', unpublishResource);
-adminRouter.post('/resources/:id/schedule', scheduleResource);
+adminRouter.get('/resources', requirePermission('resources.manage'), listAdminResources);
+adminRouter.get('/resources/:id', requirePermission('resources.manage'), getAdminResource);
+adminRouter.post('/resources', requirePermission('resources.manage'), validateBody(resourceDraftSchema), createResource);
+adminRouter.put('/resources/:id', requirePermission('resources.manage'), validateBody(resourceDraftSchema), updateResource);
+adminRouter.post('/resources/:id/publish', requirePermission('resources.manage'), publishResource);
+adminRouter.post('/resources/:id/unpublish', requirePermission('resources.manage'), unpublishResource);
+adminRouter.post('/resources/:id/restore', requirePermission('resources.manage'), restoreResource);
+adminRouter.post('/resources/:id/schedule', requirePermission('resources.manage'), scheduleResource);
+adminRouter.delete('/resources/:id', requirePermission('resources.delete'), deleteResource);
 
 // Media assets
-adminRouter.post('/assets/upload', uploadLimiter, memoryUpload.single('file'), uploadAsset);
-adminRouter.delete('/assets/:id', deleteAsset);
+adminRouter.get('/assets', requirePermission('media.manage'), listAssets);
+adminRouter.post('/assets/upload', requirePermission('media.manage'), uploadLimiter, memoryUpload.single('file'), uploadAsset);
+adminRouter.delete('/assets/:id', requirePermission('media.manage'), deleteAsset);
 
-// Reports, Analytics, Settings, Audit
-adminRouter.get('/reports', listReports);
-adminRouter.patch('/reports/:id', validateBody(reportUpdateSchema), updateReport);
-adminRouter.get('/analytics', getAnalyticsSummary);
-adminRouter.get('/settings', getAdminSettings);
-adminRouter.put('/settings', validateBody(settingsUpdateSchema), updateAdminSettings);
-adminRouter.get('/audit-logs', listAuditLogs);
+// Reports
+adminRouter.get('/reports', requirePermission('reports.manage'), listReports);
+adminRouter.patch('/reports/:id', requirePermission('reports.manage'), validateBody(reportUpdateSchema), updateReport);
+
+// Analytics (daily / weekly / monthly)
+adminRouter.get('/analytics', requirePermission('analytics.view'), getAnalyticsSummary);
+
+// Advertisements / AdSense configuration (ADMIN with ads.manage or OWNER)
+adminRouter.get('/ads', requirePermission('ads.manage'), getAdsConfig);
+adminRouter.put('/ads', requirePermission('ads.manage'), validateBody(adsConfigUpdateSchema), updateAdsConfig);
+
+// ---------------- OWNER-EXCLUSIVE ROUTES (HTTP 403 for ADMIN & USER) ----------------
+
+// Website-wide settings, branding, and social/promotional links
+adminRouter.get('/settings', onlyOwner, getAdminSettings);
+adminRouter.put('/settings', onlyOwner, validateBody(settingsUpdateSchema), updateAdminSettings);
+
+// Sensitive security & complete administrative audit logs
+adminRouter.get('/audit-logs', onlyOwner, listOwnerAuditLogs);
+
+// Team Management
+adminRouter.get('/owner/team', onlyOwner, listTeamMembers);
+adminRouter.post('/owner/team', onlyOwner, validateBody(createAdminSchema), createTeamAdmin);
+adminRouter.put('/owner/team/:id', onlyOwner, validateBody(updateAdminSchema), updateTeamAdmin);
+adminRouter.patch('/owner/team/:id/suspend', onlyOwner, validateBody(suspendAccountSchema), setTeamAdminSuspension);
+adminRouter.post('/owner/team/:id/revoke-sessions', onlyOwner, revokeTeamAdminSessions);
+adminRouter.delete('/owner/team/:id', onlyOwner, removeTeamAdmin);
+
+// Registered User Management
+adminRouter.get('/owner/users', onlyOwner, listRegisteredUsers);
+adminRouter.patch('/owner/users/:id/suspend', onlyOwner, validateBody(suspendAccountSchema), setUserSuspension);
+adminRouter.post('/owner/users/:id/revoke-sessions', onlyOwner, revokeUserSessions);
+adminRouter.delete('/owner/users/:id', onlyOwner, removeRegisteredUser);
+
+// Legal Pages Management
+adminRouter.get('/owner/legal', onlyOwner, listLegalPages);
+adminRouter.put('/owner/legal/:slug', onlyOwner, validateBody(legalPageUpdateSchema), updateLegalPage);
+
+// Full Platform Data Export
+adminRouter.get('/owner/export', onlyOwner, exportPlatformData);

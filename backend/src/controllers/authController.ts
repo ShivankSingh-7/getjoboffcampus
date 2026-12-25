@@ -24,11 +24,17 @@ function ipHash(req: Request): string {
   return crypto.createHash('sha256').update(ip).digest('hex').slice(0, 16);
 }
 
-async function issueSession(req: Request, res: Response, user: { _id: unknown; role: 'USER' | 'ADMIN' | 'OWNER'; displayName: string }, familyId?: string) {
+async function issueSession(
+  req: Request,
+  res: Response,
+  user: { _id: unknown; role: 'USER' | 'ADMIN' | 'OWNER'; displayName: string; tokenVersion?: number },
+  familyId?: string
+) {
   const accessToken = signAccessToken({
     sub: String(user._id),
     role: user.role,
     displayName: user.displayName,
+    tv: user.tokenVersion ?? 1,
   });
   const refresh = generateRefreshToken();
   const famId = familyId ?? crypto.randomUUID();

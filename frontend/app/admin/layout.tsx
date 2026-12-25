@@ -8,24 +8,54 @@ import {
   BookOpen,
   Briefcase,
   Building2,
+  Database,
   ExternalLink,
+  FileText,
   Flag,
+  Image as ImageIcon,
   LayoutDashboard,
   LogOut,
+  Megaphone,
   Menu,
   Settings,
+  ShieldAlert,
+  User,
+  Users,
+  UserCog,
   X,
 } from 'lucide-react';
 import { useAuth } from '@/components/providers/AuthProvider';
+import { hasAdminPermission, isOwner } from '@/lib/permissions';
+import type { AdminPermission } from '@/lib/types';
 
-const NAV_ITEMS = [
+interface NavEntry {
+  href: string;
+  label: string;
+  Icon: React.ElementType;
+  exact?: boolean;
+  permission?: AdminPermission;
+  ownerOnly?: boolean;
+}
+
+const ADMIN_NAV_ITEMS: NavEntry[] = [
   { href: '/admin', label: 'Dashboard', Icon: LayoutDashboard, exact: true },
-  { href: '/admin/jobs', label: 'Jobs', Icon: Briefcase },
-  { href: '/admin/resources', label: 'Resources', Icon: BookOpen },
-  { href: '/admin/companies', label: 'Companies', Icon: Building2 },
-  { href: '/admin/reports', label: 'Reports', Icon: Flag },
-  { href: '/admin/analytics', label: 'Analytics', Icon: BarChart3 },
-  { href: '/admin/settings', label: 'Settings', Icon: Settings },
+  { href: '/admin/jobs', label: 'Jobs', Icon: Briefcase, permission: 'jobs.manage' },
+  { href: '/admin/resources', label: 'Resources', Icon: BookOpen, permission: 'resources.manage' },
+  { href: '/admin/media', label: 'Media & PDFs', Icon: ImageIcon, permission: 'media.manage' },
+  { href: '/admin/companies', label: 'Companies', Icon: Building2, permission: 'companies.manage' },
+  { href: '/admin/reports', label: 'Reports', Icon: Flag, permission: 'reports.manage' },
+  { href: '/admin/analytics', label: 'Analytics', Icon: BarChart3, permission: 'analytics.view' },
+  { href: '/admin/ads', label: 'Advertisements', Icon: Megaphone, permission: 'ads.manage' },
+  { href: '/admin/profile', label: 'My Profile', Icon: User },
+];
+
+const OWNER_NAV_ITEMS: NavEntry[] = [
+  { href: '/admin/team', label: 'Team Management', Icon: UserCog, ownerOnly: true },
+  { href: '/admin/users', label: 'Registered Users', Icon: Users, ownerOnly: true },
+  { href: '/admin/legal', label: 'Legal Pages', Icon: FileText, ownerOnly: true },
+  { href: '/admin/security-logs', label: 'Security & Audit Logs', Icon: ShieldAlert, ownerOnly: true },
+  { href: '/admin/settings', label: 'Site Settings', Icon: Settings, ownerOnly: true },
+  { href: '/admin/export', label: 'Data Export', Icon: Database, ownerOnly: true },
 ];
 
 export default function AdminLayout({ children }: { children: React.ReactNode }) {
@@ -59,6 +89,29 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
     );
   }
 
+  const visibleAdminItems = ADMIN_NAV_ITEMS.filter(
+    (item) => !item.permission || hasAdminPermission(user, item.permission)
+  );
+  const ownerAccess = isOwner(user);
+
+  const renderLink = ({ href, label, Icon, exact }: NavEntry) => {
+    const active = exact ? pathname === href : pathname.startsWith(href);
+    return (
+      <Link
+        key={href}
+        href={href}
+        className={`flex items-center gap-3 rounded-[8px] px-3 py-2 text-sm font-medium transition-colors ${
+          active
+            ? 'bg-primary text-white'
+            : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+        }`}
+      >
+        <Icon className="h-4 w-4 shrink-0" />
+        <span className="truncate">{label}</span>
+      </Link>
+    );
+  };
+
   const sidebarContent = (
     <div className="flex h-full flex-col bg-navy text-slate-200">
       <div className="flex h-16 items-center justify-between border-b border-slate-800 px-4">
@@ -66,7 +119,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
           <span className="flex h-8 w-8 items-center justify-center rounded-[8px] bg-primary text-white">
             <Briefcase className="h-4 w-4" />
           </span>
-          <span className="text-sm">Editorial Admin</span>
+          <span className="text-sm">{ownerAccess ? 'Owner Console' : 'Editorial Admin'}</span>
         </Link>
         <button
           type="button"
@@ -78,30 +131,31 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
         </button>
       </div>
 
-      <nav aria-label="Admin navigation" className="flex-1 space-y-1 p-3">
-        {NAV_ITEMS.map(({ href, label, Icon, exact }) => {
-          const active = exact ? pathname === href : pathname.startsWith(href);
-          return (
-            <Link
-              key={href}
-              href={href}
-              className={`flex items-center gap-3 rounded-[8px] px-3 py-2.5 text-sm font-medium transition-colors ${
-                active
-                  ? 'bg-primary text-white'
-                  : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-              }`}
-            >
-              <Icon className="h-4 w-4 shrink-0" />
-              {label}
-            </Link>
-          );
-        })}
+      <nav aria-label="Admin navigation" className="flex-1 overflow-y-auto space-y-4 p-3">
+        <div className="space-y-1">{visibleAdminItems.map(renderLink)}</div>
+
+        {ownerAccess && (
+          <div>
+            <div className="mb-1.5 px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+              Owner Controls
+            </div>
+            <div className="space-y-1">{OWNER_NAV_ITEMS.map(renderLink)}</div>
+          </div>
+        )}
       </nav>
 
       <div className="border-t border-slate-800 p-3 space-y-2">
         <div className="px-3 py-1">
           <div className="truncate text-sm font-semibold text-white">{user.displayName}</div>
-          <div className="truncate text-xs text-slate-400">{user.role}</div>
+          <div className="mt-0.5 flex items-center gap-1.5">
+            <span
+              className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                ownerAccess ? 'bg-amber-500/20 text-amber-300' : 'bg-blue-500/20 text-blue-300'
+              }`}
+            >
+              {user.role}
+            </span>
+          </div>
         </div>
         <Link
           href="/"
@@ -127,7 +181,7 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
   return (
     <div className="flex min-h-screen bg-canvas">
       {/* Desktop sidebar */}
-      <aside className="hidden w-60 shrink-0 lg:block sticky top-0 h-screen">
+      <aside className="hidden w-64 shrink-0 lg:block sticky top-0 h-screen">
         {sidebarContent}
       </aside>
 
@@ -150,21 +204,25 @@ export default function AdminLayout({ children }: { children: React.ReactNode })
             <Menu className="h-5 w-5" />
           </button>
           <div className="text-sm font-medium text-muted hidden sm:block">
-            Get Jobs Offcampus — Editorial Portal
+            Get Jobs Offcampus — {ownerAccess ? 'Owner Console' : 'Editorial Portal'}
           </div>
           <div className="flex items-center gap-2">
-            <Link
-              href="/admin/jobs/new"
-              className="inline-flex min-h-[34px] items-center rounded-[8px] bg-primary px-3 text-xs font-semibold text-white hover:bg-primary-hover"
-            >
-              + New Job
-            </Link>
-            <Link
-              href="/admin/resources/new"
-              className="inline-flex min-h-[34px] items-center rounded-[8px] bg-accent px-3 text-xs font-semibold text-white hover:bg-accent-hover"
-            >
-              + New Resource
-            </Link>
+            {hasAdminPermission(user, 'jobs.manage') && (
+              <Link
+                href="/admin/jobs/new"
+                className="inline-flex min-h-[34px] items-center rounded-[8px] bg-primary px-3 text-xs font-semibold text-white hover:bg-primary-hover"
+              >
+                + New Job
+              </Link>
+            )}
+            {hasAdminPermission(user, 'resources.manage') && (
+              <Link
+                href="/admin/resources/new"
+                className="inline-flex min-h-[34px] items-center rounded-[8px] bg-accent px-3 text-xs font-semibold text-white hover:bg-accent-hover"
+              >
+                + New Resource
+              </Link>
+            )}
           </div>
         </header>
         <main className="flex-1 p-4 sm:p-6 lg:p-8 min-w-0">{children}</main>

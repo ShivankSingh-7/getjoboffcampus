@@ -13,6 +13,7 @@ import {
 } from '../controllers/publicResourceController.js';
 import {
   getCategories,
+  getPublicLegalPage,
   getPublicSettings,
   getSitemapData,
   globalSearch,
@@ -30,6 +31,7 @@ export const publicRouter = Router();
 
 publicRouter.get('/health', healthCheck);
 publicRouter.get('/public/settings', getPublicSettings);
+publicRouter.get('/public/legal/:slug', getPublicLegalPage);
 publicRouter.get('/public/sitemap', getSitemapData);
 publicRouter.get('/categories', getCategories);
 publicRouter.get('/search', globalSearch);
