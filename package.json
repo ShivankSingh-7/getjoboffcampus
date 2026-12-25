@@ -1,0 +1,20 @@
+{
+  "name": "getjoboffcampus",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Get Jobs Offcampus — Job discovery and career preparation platform",
+  "scripts": {
+    "install:all": "npm --prefix backend install && npm --prefix frontend install",
+    "dev:backend": "npm --prefix backend run dev",
+    "dev:frontend": "npm --prefix frontend run dev",
+    "build": "npm --prefix backend run build && npm --prefix frontend run build",
+    "build:backend": "npm --prefix backend run build",
+    "build:frontend": "npm --prefix frontend run build",
+    "typecheck": "npm --prefix backend run typecheck && npm --prefix frontend run typecheck",
+    "lint": "npm --prefix backend run lint && npm --prefix frontend run lint",
+    "test": "npm --prefix backend test",
+    "test:e2e": "npm --prefix frontend run test:e2e",
+    "seed": "npm --prefix backend run seed",
+    "provision:admins": "npm --prefix backend run provision:admins"
+  }
+}
