@@ -5,13 +5,13 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import {
   Bookmark,
+  BookOpen,
   Briefcase,
   ChevronDown,
   LayoutDashboard,
   LogOut,
   Menu,
   Search,
-  Settings,
   User,
   X,
 } from 'lucide-react';
@@ -253,7 +253,7 @@ export function SiteHeader({ settings }: { settings: PublicSettingsDTO }) {
                 <span className="hidden sm:inline max-w-[120px] truncate">{user.displayName}</span>
               </button>
               {openMenu === 'account' && (
-                <div className="absolute right-0 top-full mt-1.5 w-52 rounded-[12px] border border-border bg-surface p-2 shadow-lg">
+                <div className="absolute right-0 top-full mt-1.5 w-56 rounded-[12px] border border-border bg-surface p-2 shadow-lg">
                   {canAccessDashboard && (
                     <>
                       <Link
@@ -272,16 +272,16 @@ export function SiteHeader({ settings }: { settings: PublicSettingsDTO }) {
                     <User className="h-4 w-4 text-muted" /> My Account
                   </Link>
                   <Link
-                    href="/account/saved"
+                    href="/account?section=saved-jobs"
                     className="flex items-center gap-2 rounded-[8px] px-3 py-2 text-sm text-navy hover:bg-slate-50"
                   >
-                    <Bookmark className="h-4 w-4 text-muted" /> Saved Items
+                    <Bookmark className="h-4 w-4 text-muted" /> Saved Jobs
                   </Link>
                   <Link
-                    href="/account/preferences"
+                    href="/account?section=saved-resources"
                     className="flex items-center gap-2 rounded-[8px] px-3 py-2 text-sm text-navy hover:bg-slate-50"
                   >
-                    <Settings className="h-4 w-4 text-muted" /> Preferences
+                    <BookOpen className="h-4 w-4 text-muted" /> Saved Study Resources
                   </Link>
                   <div className="my-1 border-t border-border" />
                   <button
@@ -448,16 +448,22 @@ export function SiteHeader({ settings }: { settings: PublicSettingsDTO }) {
                       </>
                     )}
                     <Link
-                      href="/account/saved"
+                      href="/account"
                       className="block rounded-[8px] px-3 py-2.5 text-sm font-medium text-navy hover:bg-slate-100"
                     >
-                      Saved Items
+                      My Account
                     </Link>
                     <Link
-                      href="/account/preferences"
+                      href="/account?section=saved-jobs"
                       className="block rounded-[8px] px-3 py-2.5 text-sm font-medium text-navy hover:bg-slate-100"
                     >
-                      Preferences
+                      Saved Jobs
+                    </Link>
+                    <Link
+                      href="/account?section=saved-resources"
+                      className="block rounded-[8px] px-3 py-2.5 text-sm font-medium text-navy hover:bg-slate-100"
+                    >
+                      Saved Study Resources
                     </Link>
                     <button
                       type="button"
